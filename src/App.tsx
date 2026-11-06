@@ -39,7 +39,9 @@ function LanguageSwitch() {
   const changeLanguage = (next: 'id' | 'en') => {
     setLanguage(next);
     // Keep the saved profile language in sync for the next device/session.
-    if (user) void updateProfile({ lang: next });
+    if (user) void updateProfile({ lang: next }).catch(() => {
+      /* Language sync failure is non-fatal; UI already reflects the choice. */
+    });
   };
   return (
     <div
@@ -384,6 +386,13 @@ function StudyApp() {
           ),
         );
       }
+    }).catch(() => {
+      setToast(
+        copy(
+          'Tema tersimpan di perangkat ini, tetapi belum tersinkron ke akunmu.',
+          'The theme is saved on this device but not synced to your account.',
+        ),
+      );
     });
   };
   const chooseDirection = (next: Direction | null) => {
@@ -398,7 +407,9 @@ function StudyApp() {
   };
   const changeDarkMode = (next: boolean) => {
     setDarkMode(next);
-    if (profile) void updateProfile({ dark_mode: next });
+    if (profile) void updateProfile({ dark_mode: next }).catch(() => {
+      /* Dark-mode sync failure is non-fatal; UI already reflects the choice. */
+    });
   };
   const cancelTheme = () => {
     setPreviewDirection(null);

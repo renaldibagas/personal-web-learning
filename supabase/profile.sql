@@ -13,24 +13,19 @@ alter table public.profiles add column if not exists dark_mode boolean not null 
 
 do $$
 begin
-  -- Only backfill the first time the onboarding column is created. Rerunning
-  -- this file must not silently skip the chooser for brand-new accounts.
-  if not exists (
-    select 1
-    from information_schema.columns
-    where table_schema = 'public'
-      and table_name = 'profiles'
-      and column_name = 'theme_selected_at'
-  ) then
-    alter table public.profiles add column theme_selected_at timestamptz;
-    update public.profiles set theme_selected_at = now();
-  end if;
+  -- theme_selected_at is added by schema.sql's CREATE TABLE / ALTER TABLE above.
+-- New accounts keep it null (see chooser); existing accounts are backfilled by
+-- the UPDATE below this block.
 end
 $$;
 
 alter table public.profiles drop constraint if exists profiles_theme_check;
 alter table public.profiles add constraint profiles_theme_check
   check (theme is null or theme in ('kertas', 'malam', 'sinyal', 'taman', 'sorak', 'kopi'));
+
+-- Backfill existing accounts as already onboarded so they do not see the
+-- chooser again. New accounts keep theme_selected_at = null until they pick.
+update public.profiles set theme_selected_at = now() where theme_selected_at is null;
 
 -- Fill names from trusted auth metadata for accounts created before this
 -- migration. New accounts are handled by the updated trigger below.
