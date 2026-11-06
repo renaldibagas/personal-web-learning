@@ -41,7 +41,11 @@ export type IconName =
   | 'link'
   | 'trash'
   | 'sun'
-  | 'moon';
+  | 'moon'
+  | 'user'
+  | 'logout'
+  | 'palette'
+  | 'image';
 const paths: Record<IconName, ReactNode> = {
   arrow: (
     <>
@@ -174,6 +178,32 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   moon: <path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z" />,
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M9 4H5v16h4M16 8l4 4-4 4m4-4H9" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H13a2 2 0 0 1 0-4h4.5A3.5 3.5 0 0 0 21 9.5 8.5 8.5 0 0 0 12 3Z" />
+      <circle cx="7.5" cy="10" r="1" />
+      <circle cx="10" cy="6.5" r="1" />
+      <circle cx="15" cy="6.5" r="1" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="9" r="2" />
+      <path d="m21 15-4.5-4.5L7 20" />
+    </>
+  ),
 };
 
 export function Icon({

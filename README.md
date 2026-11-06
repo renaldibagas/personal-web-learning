@@ -34,10 +34,18 @@ The build writes to `dist`; preview normally runs at `http://localhost:4173/`.
 ## Supabase setup
 
 1. Open the Supabase project (default reference: `bdltbobabpzhsyabeqls`) and run
-   **`supabase/schema.sql`** in its SQL editor as the database owner. This is the
-   consolidated schema, including RLS, Edge Function RPCs, and the private
-   `materials` Storage bucket; the legacy `functions/requirements.sql` is no
-   longer required. Assign admin/generator roles only through trusted operations.
+   these files in this order in the SQL editor as the database owner:
+   1. **`supabase/schema.sql`** — consolidated base schema, RLS, Edge Function
+      RPCs, and private `materials` Storage bucket. The legacy
+      `functions/requirements.sql` is no longer required.
+   2. **`supabase/profile.sql`** — display name, avatar, theme onboarding, and
+      the public `avatars` Storage bucket.
+   3. **`supabase/gamification.sql`** — XP, streaks, badges, leaderboard, and
+      admin RPCs. Reapply it after `profile.sql` so the weekly leaderboard also
+      carries display names and avatars.
+
+   All three files are idempotent. Assign admin/generator roles only through
+   trusted operations.
 2. Under **Authentication > Providers > Google**, enable Google OAuth and enter
    a Google Web application's client ID and secret. In Google Cloud, configure
    the consent screen and add the production/local origins under **Authorized

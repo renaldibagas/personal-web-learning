@@ -149,16 +149,23 @@ export default function Community({ direction, cheerful = false, notify, onOpenA
             <caption className="sr-only">{t('Papan mingguan, diurutkan berdasarkan XP pekan ini', 'Weekly board, ordered by this week’s XP')}: {filter === 'all' ? t('semua mata kuliah', 'all subjects') : local(subjectName(filter))}</caption>
             <thead><tr><th scope="col">#</th><th scope="col">{t('Teman belajar', 'Study friend')}</th>
               <th scope="col">{t('Hari beruntun', 'Streak')}</th><th scope="col">{t('Kartu diulang', 'Cards reviewed')}</th><th scope="col">{t('XP pekan ini', 'Weekly XP')}</th></tr></thead>
-            <tbody>{rows.map((row, index) => <tr key={row.id} className={row.id === userId ? 'is-you' : ''}>
-              <td className="leader-rank">{number(index + 1)}</td>
-              <td><div className="leader-name"><span className="avatar"><Icon name="book" size={18} /></span><span>
-                <strong>{row.id === userId ? t('Kamu', 'You') : t(`Pelajar ${row.id.slice(0, 6).toUpperCase()}`, `Learner ${row.id.slice(0, 6).toUpperCase()}`)}</strong>
-                <small>{t(`${number(row.reviews)} latihan diulang`, `${number(row.reviews)} practice reviews`)}</small>
-              </span></div></td>
-              <td className="phase6-number">{number(row.streak)} <small>{t('hari', 'days')}</small></td>
-              <td className="phase6-number">{number(row.cards_reviewed)}</td>
-              <td className="leader-xp"><strong>{number(row.weekly_xp)}</strong><small className="phase6-total-xp">{number(row.xp)} {t('XP total', 'total XP')}</small></td>
-            </tr>)}</tbody>
+            <tbody>{rows.map((row, index) => {
+              const label = row.id === userId
+                ? t('Kamu', 'You')
+                : row.display_name?.trim()
+                  || t(`Pelajar ${row.id.slice(0, 6).toUpperCase()}`, `Learner ${row.id.slice(0, 6).toUpperCase()}`);
+              const initials = label.replace(/\s+/g, ' ').trim().slice(0, 2).toUpperCase();
+              return <tr key={row.id} className={row.id === userId ? 'is-you' : ''}>
+                <td className="leader-rank">{number(index + 1)}</td>
+                <td><div className="leader-name"><span className="avatar">{row.avatar_url ? <img src={row.avatar_url} alt="" /> : initials}</span><span>
+                  <strong>{label}</strong>
+                  <small>{t(`${number(row.reviews)} latihan diulang`, `${number(row.reviews)} practice reviews`)}</small>
+                </span></div></td>
+                <td className="phase6-number">{number(row.streak)} <small>{t('hari', 'days')}</small></td>
+                <td className="phase6-number">{number(row.cards_reviewed)}</td>
+                <td className="leader-xp"><strong>{number(row.weekly_xp)}</strong><small className="phase6-total-xp">{number(row.xp)} {t('XP total', 'total XP')}</small></td>
+              </tr>;
+            })}</tbody>
           </table>
         </div>
         {currentBoard && !currentBoard.loading && !currentBoard.error && rows.length === 0 && <div className="phase6-empty">

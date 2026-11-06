@@ -16,9 +16,62 @@ create table if not exists public.profiles (
   ghost_mode boolean not null default false,
   lang text not null default 'id' check (lang in ('id', 'en')),
   daily_cap integer not null default 45 check (daily_cap >= 0),
+  display_name text,
+  avatar_url text,
+  theme text check (theme is null or theme in ('kertas', 'malam', 'sinyal', 'taman', 'sorak', 'kopi')),
+  dark_mode boolean not null default false,
+  -- Null means this account has not seen the theme chooser yet.
+  theme_selected_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Additive profile columns keep this file safe to reapply over an existing
+-- database. New accounts keep theme_selected_at null until they pick a theme;
+-- accounts that already existed before this migration are treated as onboarded.
+alter table public.profiles add column if not exists display_name text;
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists theme text;
+alter table public.profiles add column if not exists dark_mode boolean not null default false;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'profiles'
+      and column_name = 'theme_selected_at'
+  ) then
+    alter table public.profiles add column theme_selected_at timestamptz;
+    update public.profiles set theme_selected_at = now();
+  end if;
+end
+$$;
+
+update public.profiles p
+set display_name = left(
+  coalesce(
+    nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(btrim(u.raw_user_meta_data ->> 'name'), ''),
+    nullif(split_part(coalesce(u.email, ''), '@', 1), '')
+  ),
+  60
+)
+from auth.users u
+where p.id = u.id
+  and (p.display_name is null or btrim(p.display_name) = '');
+
+alter table public.profiles drop constraint if exists profiles_theme_check;
+alter table public.profiles add constraint profiles_theme_check
+  check (theme is null or theme in ('kertas', 'malam', 'sinyal', 'taman', 'sorak', 'kopi'));
+
+alter table public.profiles drop constraint if exists profiles_display_name_check;
+alter table public.profiles add constraint profiles_display_name_check
+  check (
+    display_name is null
+    or char_length(btrim(display_name)) between 1 and 60
+  );
 
 create table if not exists public.materials (
   id uuid primary key default gen_random_uuid(),
@@ -228,10 +281,18 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, lang)
+  insert into public.profiles (id, lang, display_name)
   values (
     new.id,
-    case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end
+    case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end,
+    left(
+      coalesce(
+        nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''),
+        nullif(btrim(new.raw_user_meta_data ->> 'name'), ''),
+        nullif(split_part(coalesce(new.email, ''), '@', 1), '')
+      ),
+      60
+    )
   )
   on conflict (id) do nothing;
   return new;
@@ -244,9 +305,21 @@ create trigger on_auth_user_created
   for each row execute function public.handle_new_user();
 
 -- Provision any accounts created before this schema was applied without overwriting
--- existing profile data or trusting role metadata.
-insert into public.profiles (id, lang)
-select id, case when raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end
+-- existing profile data or trusting role metadata. Accounts that predate the app
+-- are treated as already onboarded; new accounts keep theme_selected_at null.
+insert into public.profiles (id, lang, display_name, theme_selected_at)
+select
+  id,
+  case when raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end,
+  left(
+    coalesce(
+      nullif(btrim(raw_user_meta_data ->> 'full_name'), ''),
+      nullif(btrim(raw_user_meta_data ->> 'name'), ''),
+      nullif(split_part(coalesce(email, ''), '@', 1), '')
+    ),
+    60
+  ),
+  now()
 from auth.users
 on conflict (id) do nothing;
 
@@ -482,7 +555,12 @@ revoke insert (id, user_id, date, count, edge_counters, input_tokens, output_tok
 
 grant select on table public.profiles to authenticated;
 -- Roles, caps, XP, streaks, activity, IDs, and timestamps are server-maintained.
-grant update (lang, ghost_mode) on public.profiles to authenticated;
+-- display_name, avatar_url, theme, dark_mode, and theme_selected_at are safe for
+-- the owner to edit; see profile.sql for the matching migration.
+revoke update (display_name, avatar_url, theme, dark_mode, theme_selected_at)
+  on public.profiles from public, anon, authenticated;
+grant update (lang, ghost_mode, display_name, avatar_url, theme, dark_mode, theme_selected_at)
+  on public.profiles to authenticated;
 grant select on table public.leaderboard to anon, authenticated;
 grant select on table public.materials, public.items to anon;
 grant select on table public.chunks to authenticated;
@@ -722,6 +800,38 @@ create policy lazystudy_materials_owner_update on storage.objects for update to 
 drop policy if exists lazystudy_materials_owner_delete on storage.objects;
 create policy lazystudy_materials_owner_delete on storage.objects for delete to authenticated
   using (bucket_id = 'materials' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- Profile avatars are public-read (cheap <img> URLs) but owner-write only.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'avatars',
+  'avatars',
+  true,
+  2097152,
+  array['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists lazystudy_avatars_owner_read on storage.objects;
+create policy lazystudy_avatars_owner_read on storage.objects
+  for select to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists lazystudy_avatars_owner_insert on storage.objects;
+create policy lazystudy_avatars_owner_insert on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists lazystudy_avatars_owner_update on storage.objects;
+create policy lazystudy_avatars_owner_update on storage.objects
+  for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists lazystudy_avatars_owner_delete on storage.objects;
+create policy lazystudy_avatars_owner_delete on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 notify pgrst, 'reload schema';
 commit;

@@ -134,8 +134,10 @@ export default function Dashboard({
   const data = state.userId === userId ? state.data : null;
   const locale = language === 'id' ? 'id-ID' : 'en-GB';
   const dateLabel = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${today}T00:00:00Z`));
-  const displayName = typeof user?.user_metadata.full_name === 'string' ? user.user_metadata.full_name.split(' ')[0]
-    : user?.email?.split('@')[0] ?? t('teman belajar', 'study friend');
+  const displayName = authProfile?.display_name?.trim().split(/\s+/)[0]
+    || (typeof user?.user_metadata.full_name === 'string' ? user.user_metadata.full_name.split(' ')[0] : '')
+    || user?.email?.split('@')[0]
+    || t('teman belajar', 'study friend');
   const weekdays = t('S S R K J S M', 'M T W T F S S').split(' ');
   const fullDays = t(
     'Senin,Selasa,Rabu,Kamis,Jumat,Sabtu,Minggu',

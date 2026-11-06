@@ -13,7 +13,11 @@ import {
   type Session,
   type User,
 } from '@supabase/supabase-js';
-import type { Profile, ProfileRole } from '../../supabase/types';
+import type {
+  Profile,
+  ProfileRole,
+  TablesUpdate,
+} from '../../supabase/types';
 import { useI18n } from '../i18n';
 import {
   onAuthStateChange,
@@ -24,6 +28,23 @@ import {
   signUp as authSignUp,
 } from '../lib/auth';
 import { supabase } from '../lib/supabase';
+
+export type ProfileUpdate = Partial<
+  Pick<
+    TablesUpdate<'profiles'>,
+    | 'display_name'
+    | 'avatar_url'
+    | 'theme'
+    | 'dark_mode'
+    | 'theme_selected_at'
+    | 'lang'
+  >
+>;
+
+export type ProfileUpdateResult = {
+  data: Profile | null;
+  error: unknown;
+};
 
 export type AuthContextValue = {
   user: User | null;
@@ -40,6 +61,7 @@ export type AuthContextValue = {
     role?: ProfileRole,
   ) => ReturnType<typeof authSignUp>;
   resetPassword: (email: string) => ReturnType<typeof sendPasswordReset>;
+  updateProfile: (patch: ProfileUpdate) => Promise<ProfileUpdateResult>;
   refreshProfile: () => void;
 };
 
@@ -222,6 +244,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileReload((version) => version + 1);
   }, []);
 
+  const updateProfile = useCallback(
+    async (patch: ProfileUpdate): Promise<ProfileUpdateResult> => {
+      if (!userId) {
+        return {
+          data: null,
+          error: new Error('Cannot update a profile without a signed-in user.'),
+        };
+      }
+      if (!Object.keys(patch).length) {
+        return { data: null, error: null };
+      }
+      const { data, error } = await supabase
+        .from('profiles')
+        .update(patch as TablesUpdate<'profiles'>)
+        .eq('id', userId)
+        .select('*')
+        .single();
+      if (!error && data) {
+        setProfileState((previous) =>
+          previous.userId === userId
+            ? { ...previous, profile: data, error: null }
+            : previous,
+        );
+      }
+      return { data: data ?? null, error };
+    },
+    [userId],
+  );
+
   const runAuthAction = useCallback(
     async <Result extends { error: AuthError | null },>(
       action: () => Promise<Result>,
@@ -292,6 +343,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut,
       signUp,
       resetPassword,
+      updateProfile,
       refreshProfile,
     }),
     [
@@ -305,6 +357,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut,
       signUp,
       resetPassword,
+      updateProfile,
       refreshProfile,
     ],
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   directions,
   isCheerful,
@@ -25,6 +25,7 @@ import UploadDialog from './screens/UploadDialog';
 import { GardenNote } from './cheerful';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CelebrationToast } from './components/Gamification';
+import ProfileMenu from './components/ProfileMenu';
 import { supabase } from './lib/supabase';
 import SignInScreen from './screens/SignIn';
 import SignUpScreen from './screens/SignUp';
@@ -34,6 +35,12 @@ type AppScreen = Screen | 'admin';
 
 function LanguageSwitch() {
   const { language, setLanguage, t } = useI18n();
+  const { user, updateProfile } = useAuth();
+  const changeLanguage = (next: 'id' | 'en') => {
+    setLanguage(next);
+    // Keep the saved profile language in sync for the next device/session.
+    if (user) void updateProfile({ lang: next });
+  };
   return (
     <div
       className="language-switch"
@@ -45,7 +52,7 @@ function LanguageSwitch() {
         className={language === 'id' ? 'active' : ''}
         aria-pressed={language === 'id'}
         aria-label="Bahasa Indonesia"
-        onClick={() => setLanguage('id')}
+        onClick={() => changeLanguage('id')}
       >
         ID
       </button>
@@ -54,7 +61,7 @@ function LanguageSwitch() {
         className={language === 'en' ? 'active' : ''}
         aria-pressed={language === 'en'}
         aria-label="English"
-        onClick={() => setLanguage('en')}
+        onClick={() => changeLanguage('en')}
       >
         EN
       </button>
@@ -69,6 +76,7 @@ function LabBar({
   darkMode,
   onDarkModeChange,
   onSettings,
+  notify,
 }: {
   direction: Direction | null;
   onChoose: (direction: Direction | null) => void;
@@ -76,6 +84,7 @@ function LabBar({
   darkMode: boolean;
   onDarkModeChange: (value: boolean) => void;
   onSettings: () => void;
+  notify: (message: Localized) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -103,6 +112,13 @@ function LabBar({
           <span className="lab-status">
             {t('PRATINJAU INTERAKTIF', 'INTERACTIVE PREVIEW')}
           </span>
+          <ProfileMenu
+            variant="bar"
+            showOnDesktop={direction === null}
+            onOpenSettings={onSettings}
+            onOpenChooser={onReset}
+            notify={notify}
+          />
           <button
             className="icon-button"
             aria-label={t('Pengaturan', 'Settings')}
@@ -131,21 +147,24 @@ function Navigation({
   screen,
   onNavigate,
   direction,
+  onOpenSettings,
+  onOpenChooser,
+  notify,
 }: {
   screen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
   direction?: Direction;
+  onOpenSettings: () => void;
+  onOpenChooser: () => void;
+  notify: (message: Localized) => void;
 }) {
   const { t, local } = useI18n();
-  const { user, profile } = useAuth();
+  const { profile } = useAuth();
   const baseNavigation = navigation.map((item) => item.id === 'community'
     ? { ...item, label: copy('Papan mingguan', 'Weekly board'), shortLabel: copy('Papan', 'Board') } : item);
   const visibleNavigation = profile?.role === 'admin' ? [...baseNavigation, {
     id: 'admin' as const, label: copy('Kelola ruang', 'Admin'), shortLabel: copy('Admin', 'Admin'), icon: 'shield' as const, number: '06',
   }] : baseNavigation;
-  const name = typeof user?.user_metadata.full_name === 'string' && user.user_metadata.full_name.trim()
-    ? user.user_metadata.full_name : user?.email?.split('@')[0] ?? t('Teman belajar', 'Study friend');
-  const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   return (
     <>
       <aside className="navigation">
@@ -185,14 +204,11 @@ function Navigation({
               20:14 <span>WIB</span>
             </div>
           </div>
-          <div className="profile">
-            <span className="avatar">{initials}</span>
-            <div>
-              <strong>{name}</strong>
-              <span>{profile?.role === 'admin' ? 'Admin' : profile?.role === 'generator' ? 'Generator' : t('Anggota', 'Member')}</span>
-            </div>
-            <span className="profile-dot" />
-          </div>
+          <ProfileMenu
+            onOpenSettings={onOpenSettings}
+            onOpenChooser={onOpenChooser}
+            notify={notify}
+          />
         </div>
       </aside>
       <nav
@@ -218,21 +234,31 @@ function Navigation({
 
 function StudyApp() {
   const { t, local } = useI18n();
-  const { user, profile, loading: authLoading, refreshProfile } = useAuth();
+  const {
+    user,
+    profile,
+    loading: authLoading,
+    refreshProfile,
+    updateProfile,
+  } = useAuth();
   const [storedDirection, setDirection] = useStoredState<Direction | null>(
     'lazystudy.direction',
     'kertas',
   );
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [onboardingDone, setOnboardingDone] = useState(false);
   const [darkMode, setDarkMode] = useStoredState<boolean>(
     'lazystudy.darkMode',
     false,
   );
-  // Authenticated sessions land on the dashboard, even with a missing/invalid
-  // saved theme. The design chooser remains available only when explicitly opened.
-  const direction = chooserOpen
-    ? null
-    : directions.find((item) => item.id === storedDirection)?.id ?? 'kertas';
+  // New accounts see the theme chooser exactly once. Returning accounts land on
+  // the dashboard, even with a missing/invalid locally saved theme.
+  const needsOnboarding =
+    profile !== null && !profile.theme_selected_at && !onboardingDone;
+  const direction =
+    chooserOpen || needsOnboarding
+      ? null
+      : directions.find((item) => item.id === storedDirection)?.id ?? 'kertas';
   const [screen, setScreen] = useState<AppScreen>('dashboard');
   const [studySubject, setStudySubject] = useState<SubjectFilter>('all');
   const [studyTab, setStudyTab] = useState<StudyTab>('flashcards');
@@ -273,6 +299,24 @@ function StudyApp() {
   useEffect(() => {
     if (screen === 'admin' && !authLoading && profile?.role !== 'admin') setScreen('dashboard');
   }, [screen, authLoading, profile?.role]);
+
+  // The account is the source of truth for the chosen theme across devices.
+  // Deliberately do not re-run when the chooser closes: the freshly chosen
+  // local theme must not be replaced by the previous profile value while the
+  // save is still in flight.
+  useLayoutEffect(() => {
+    if (!profile?.theme || chooserOpen) return;
+    if (!directions.some((item) => item.id === profile.theme)) return;
+    setDirection(profile.theme);
+  }, [profile?.id, profile?.theme, setDirection]);
+
+  // Dark mode is part of the saved appearance. Only restore it after onboarding,
+  // so a new account still begins with this device's local preference until it
+  // picks a theme (which saves both values together).
+  useLayoutEffect(() => {
+    if (!profile?.theme_selected_at) return;
+    setDarkMode(profile.dark_mode);
+  }, [profile?.id, profile?.dark_mode, profile?.theme_selected_at, setDarkMode]);
 
   useEffect(() => {
     if (!toast) return;
@@ -320,14 +364,41 @@ function StudyApp() {
     setPreviewDirection(null);
     navigate('dashboard');
   };
+  const persistTheme = (
+    theme: Direction,
+    dark: boolean,
+    completeOnboarding: boolean,
+  ) => {
+    void updateProfile({
+      theme,
+      dark_mode: dark,
+      ...(completeOnboarding
+        ? { theme_selected_at: new Date().toISOString() }
+        : {}),
+    }).then(({ error }) => {
+      if (error) {
+        setToast(
+          copy(
+            'Tema tersimpan di perangkat ini, tetapi belum tersinkron ke akunmu.',
+            'The theme is saved on this device but not synced to your account.',
+          ),
+        );
+      }
+    });
+  };
   const chooseDirection = (next: Direction | null) => {
     setDirection(next);
     setChooserOpen(next === null);
     setPreviewDirection(null);
+    if (next) {
+      setOnboardingDone(true);
+      persistTheme(next, darkMode, !profile?.theme_selected_at);
+    }
     navigate('dashboard');
   };
   const changeDarkMode = (next: boolean) => {
     setDarkMode(next);
+    if (profile) void updateProfile({ dark_mode: next });
   };
   const cancelTheme = () => {
     setPreviewDirection(null);
@@ -339,6 +410,12 @@ function StudyApp() {
     setDirection(previewDirection);
     setChooserOpen(false);
     setDarkMode(previewDarkMode);
+    setOnboardingDone(true);
+    persistTheme(
+      previewDirection,
+      previewDarkMode,
+      !profile?.theme_selected_at,
+    );
     navigate('dashboard');
   };
   const startStudy = (
@@ -351,6 +428,20 @@ function StudyApp() {
   };
   const openMaterial = (id: string) =>
     setOpenedMaterial(allMaterials.find((item) => item.id === id) ?? null);
+
+  if (!profile && authLoading) {
+    return (
+      <div className="app theme-kertas is-light is-auth">
+        <div id="app-content">
+          <main className="auth-shell" id="main-content">
+            <p className="auth-intro" role="status">
+              {t('Menyiapkan ruang belajarmu…', 'Preparing your study space…')}
+            </p>
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -367,6 +458,7 @@ function StudyApp() {
           darkMode={effectiveDarkMode}
           onDarkModeChange={changeDarkMode}
           onSettings={openSettings}
+          notify={setToast}
         />
         {direction || screen === 'settings' ? (
           <div
@@ -379,6 +471,9 @@ function StudyApp() {
                 screen={screen}
                 onNavigate={(next) => next === 'settings' ? openSettings() : navigate(next)}
                 direction={effectiveDirection}
+                onOpenSettings={openSettings}
+                onOpenChooser={resetDirection}
+                notify={setToast}
               />
             )}
             <main
@@ -629,7 +724,8 @@ function AuthGate() {
   // redirect URL plus localhost/approved preview URLs. Auth helpers return to
   // the current origin/path, where the client detects the session automatically.
   // Keep the auth forms mounted during pending actions: loading also tracks requests.
-  // A confirmed sign-in/sign-up session opens the dashboard, not the chooser.
+  // A confirmed session opens StudyApp; brand-new profiles are routed to the
+  // theme chooser, while returning profiles land on the dashboard.
   return session ? <StudyApp key={session.user.id} /> : <AuthScreens />;
 }
 

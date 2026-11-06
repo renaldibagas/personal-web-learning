@@ -84,7 +84,8 @@ grant all on public.review_events, public.profile_badges, public.generation_sett
 revoke insert, update, delete on public.profiles from public, anon, authenticated;
 revoke update (id, role, xp, streak, longest_streak, last_activity, ghost_mode, lang, daily_cap, created_at, updated_at)
   on public.profiles from public, anon, authenticated;
-grant update (lang, ghost_mode) on public.profiles to authenticated;
+grant update (lang, ghost_mode, display_name, avatar_url, theme, dark_mode, theme_selected_at)
+  on public.profiles to authenticated;
 -- The schedule, event, reward, and streak must commit in a single transaction.
 revoke insert, update, delete on public.review_state from public, anon, authenticated;
 revoke insert (id, user_id, item_id, "interval", ease, due, repetitions, last_reviewed),
@@ -238,7 +239,8 @@ create or replace view public.weekly_leaderboard with (security_barrier = true) 
   ) select p.id, w.week_start, a.subject, p.xp, a.weekly_xp,
       case when p.last_activity between (pg_catalog.now() at time zone 'UTC')::date - 1
         and (pg_catalog.now() at time zone 'UTC')::date then p.streak else 0 end as streak,
-      a.cards_reviewed, a.reviews, p.ghost_mode
+      a.cards_reviewed, a.reviews, p.ghost_mode,
+      p.display_name, p.avatar_url
     from activity a join public.profiles p on p.id = a.user_id cross join this_week w
     where not p.ghost_mode;
 revoke all on public.weekly_leaderboard from public, anon, authenticated;

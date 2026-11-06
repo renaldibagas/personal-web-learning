@@ -11,6 +11,7 @@ export type Json =
 // TEXT CHECK constraints are narrowed here for safer client writes.
 export type ProfileRole = 'admin' | 'generator' | 'member';
 export type StudyLanguage = 'id' | 'en';
+export type ThemeId = 'kertas' | 'malam' | 'sinyal' | 'taman' | 'sorak' | 'kopi';
 export type MaterialSubject =
   | 'math'
   | 'programming'
@@ -104,6 +105,11 @@ export type Database = {
           ghost_mode: boolean;
           lang: StudyLanguage;
           daily_cap: number;
+          display_name: string | null;
+          avatar_url: string | null;
+          theme: ThemeId | null;
+          dark_mode: boolean;
+          theme_selected_at: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -117,6 +123,11 @@ export type Database = {
           ghost_mode?: boolean;
           lang?: StudyLanguage;
           daily_cap?: number;
+          display_name?: string | null;
+          avatar_url?: string | null;
+          theme?: ThemeId | null;
+          dark_mode?: boolean;
+          theme_selected_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -130,6 +141,11 @@ export type Database = {
           ghost_mode?: boolean;
           lang?: StudyLanguage;
           daily_cap?: number;
+          display_name?: string | null;
+          avatar_url?: string | null;
+          theme?: ThemeId | null;
+          dark_mode?: boolean;
+          theme_selected_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -726,6 +742,8 @@ export type Database = {
           cards_reviewed: number;
           reviews: number;
           ghost_mode: boolean;
+          display_name: string | null;
+          avatar_url: string | null;
         };
         Relationships: [];
       };
