@@ -1,0 +1,33 @@
+/* Component-only styling; all colours and typography inherit the active theme. */
+.game-xp, .game-weekly { padding-block: 15px; }
+.game-xp-heading, .game-weekly > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 12px; }
+.game-xp-heading > span { color: var(--accent); font-weight: 600; }
+.game-xp strong, .game-weekly strong { font-variant-numeric: tabular-nums; font-size: 17px; }
+.game-xp small, .game-weekly small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.game-xp p, .game-weekly p, .game-badge-intro { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.75; }
+.game-streak { display: flex; align-items: center; gap: 12px; padding-block: 15px; }
+.game-streak-icon { flex-shrink: 0; color: var(--accent); }
+.game-streak > strong { font-family: var(--display); font-size: 46px; line-height: 1; font-weight: 500; font-variant-numeric: tabular-nums; }
+.game-streak > span:last-child { font-size: 12px; line-height: 1.6; }
+.game-streak small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.game-badge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 0; margin: 18px 0 0; list-style: none; }
+.game-badge { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.game-badge-earned { border-color: var(--border-strong); background: var(--accent-soft); }
+.game-badge-locked { border-style: dashed; }
+.game-badge-symbol { display: flex; flex-shrink: 0; color: var(--muted); }
+.game-badge-earned .game-badge-symbol { color: var(--accent); }
+.game-badge strong { display: block; font-size: 12px; font-weight: 600; }
+.game-badge p { margin: 7px 0 10px; color: var(--muted); font-size: 10px; line-height: 1.75; }
+.game-badge-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
+.game-badge-earned .game-badge-state { color: var(--accent); }
+.game-dashboard-section { margin-top: 32px; }
+.game-dashboard-section .game-weekly { max-width: 560px; }
+.game-celebration-region { position: fixed; z-index: 140; top: 76px; right: 22px; max-width: min(430px, calc(100vw - 32px)); }
+.game-celebration { display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--ink); background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .1); animation: game-gentle-arrival 200ms ease-out; }
+.game-celebration > .icon { flex-shrink: 0; color: var(--accent); }
+.game-celebration strong { display: block; font-size: 12px; line-height: 1.6; }
+.game-celebration small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.game-celebration .icon-button { flex-shrink: 0; }
+@keyframes game-gentle-arrival { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 640px) { .game-badge-grid { grid-template-columns: 1fr; } .game-celebration-region { right: 16px; } }
+@media (prefers-reduced-motion: reduce) { .game-celebration { animation: none; } }

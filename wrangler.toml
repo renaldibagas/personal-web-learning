@@ -1,0 +1,13 @@
+name = "lazystudy"
+compatibility_date = "2026-11-06"
+pages_build_output_dir = "dist"
+
+# Build command: npm run build
+# Set it in Cloudflare Pages build settings for Git integration, or run it before
+# `wrangler pages deploy dist`. Pages does not support the Workers-only [build] key.
+# VITE_* variables must be supplied at build time, not as Function runtime bindings.
+
+[env.production]
+compatibility_date = "2026-11-06"
+# Static SPA; backend Edge Functions run on Supabase, so no Node runtime flag is needed.
+compatibility_flags = []

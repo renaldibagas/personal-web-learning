@@ -1,0 +1,51 @@
+/* Phase 6 screen controls only. Existing theme files are deliberately unchanged. */
+.community-page.community-live .community-grid { grid-template-columns: minmax(0, 1fr) minmax(250px, 300px); gap: 28px; }
+.community-live .community-private { min-width: 0; }
+.phase6-table-wrap { width: 100%; overflow-x: auto; }
+.community-live .leaderboard-table { min-width: 540px; }
+.community-live .leaderboard-table th:nth-child(n + 3) { padding-inline: 10px; text-align: right; }
+.phase6-number { padding: 12px 10px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.phase6-number small { color: var(--muted); font-size: 10px; }
+.phase6-total-xp { display: block; margin-top: 5px; color: var(--muted); font-size: 9px; white-space: nowrap; }
+.phase6-empty { padding: 24px 12px; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.phase6-help { color: var(--muted); font-size: 11px; line-height: 1.8; }
+.phase6-note { display: flex; align-items: flex-start; gap: 12px; padding-block: 22px; }
+.phase6-note > .icon { flex-shrink: 0; margin-top: 3px; color: var(--accent); }
+.phase6-note h3 { margin: 0 0 8px; font-family: var(--display); font-weight: 500; font-size: 18px; }
+.phase6-note p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+.phase6-panel { min-width: 0; margin-top: 26px; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.phase6-panel > h2 { margin: 0; font-family: var(--display); font-weight: 500; font-size: 24px; }
+.phase6-toolbar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
+.phase6-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; color: var(--muted); font-size: 11px; }
+.phase6-field-grow { flex: 1 1 210px; }
+.phase6-field :is(input, select) { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--ink); background: var(--bg); font: inherit; }
+.phase6-field input[type="number"] { max-width: 170px; }
+.phase6-role-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.phase6-role-legend > div { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.phase6-role-legend strong { font-size: 12px; }
+.phase6-role-legend p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.phase6-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.phase6-table th { padding: 12px 10px; border-bottom: 1px solid var(--border-strong); color: var(--muted); font-size: 10px; font-weight: 500; text-align: left; white-space: nowrap; }
+.phase6-table td { padding: 14px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.phase6-table td:first-child { min-width: 190px; }
+.phase6-user-label strong { display: block; font-size: 12px; }
+.phase6-user-label small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.phase6-user-row .phase6-field { min-width: 108px; }
+.phase6-user-row .phase6-field input { min-width: 82px; }
+.phase6-table .phase6-number { text-align: right; }
+.phase6-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+.phase6-summary > div { padding: 15px; border: 1px solid var(--border); border-radius: var(--radius); }
+.phase6-summary strong { display: block; margin-top: 8px; font-family: var(--display); font-size: 25px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.phase6-summary span { color: var(--muted); font-size: 10px; }
+.phase6-budget { max-width: 580px; margin: 20px 0; }
+.phase6-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 18px; color: var(--muted); font-size: 11px; }
+.phase6-pagination > div { display: flex; gap: 8px; }
+.phase6-moderation { margin-top: 20px; border-bottom: 1px solid var(--border); padding-bottom: 18px; }
+.phase6-moderation summary { cursor: pointer; font-size: 13px; line-height: 1.8; }
+.phase6-moderation .pipeline-content { margin-block: 12px; font-size: 13px; }
+.phase6-moderation .phase6-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+.phase6-invite-form { max-width: 720px; }
+.mobile-navigation.has-admin-navigation > button { min-width: 0; }
+.mobile-navigation.has-admin-navigation > button > span { max-width: 100%; font-size: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1050px) { .community-page.community-live .community-grid { grid-template-columns: 1fr; } .phase6-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .phase6-panel { padding: 17px; } .phase6-role-legend { grid-template-columns: 1fr; } .phase6-toolbar { align-items: stretch; } .phase6-toolbar > .button { align-self: flex-end; } .phase6-field { flex: 1 1 140px; } .phase6-summary { gap: 8px; } .phase6-table-wrap { margin-top: 12px; } .phase6-moderation .phase6-actions .button { flex: 1; } }

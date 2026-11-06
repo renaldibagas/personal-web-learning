@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "lib": ["deno.window", "dom", "dom.iterable"]
+  },
+  "nodeModulesDir": "none",
+  "lock": {
+    "path": "deno.lock",
+    "frozen": true
+  },
+  "lint": {
+    "rules": {
+      "exclude": ["no-import-prefix"]
+    }
+  },
+  "tasks": {
+    "check": "deno check generate-items/index.ts upload-process/index.ts qa-answer/index.ts validate-math/index.ts",
+    "test": "deno test _shared/pipeline_test.ts",
+    "fmt": "deno fmt",
+    "lint": "deno lint"
+  }
+}
