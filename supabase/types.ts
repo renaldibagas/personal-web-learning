@@ -526,6 +526,7 @@ export type Database = {
           exam_id: string | null;
           title: string;
           content: string;
+          subject: MaterialSubject;
           created_at: string;
           updated_at: string;
         };
@@ -535,6 +536,7 @@ export type Database = {
           exam_id?: string | null;
           title: string;
           content?: string;
+          subject?: MaterialSubject;
           created_at?: string;
           updated_at?: string;
         };
@@ -544,6 +546,7 @@ export type Database = {
           exam_id?: string | null;
           title?: string;
           content?: string;
+          subject?: MaterialSubject;
           created_at?: string;
           updated_at?: string;
         };
@@ -592,6 +595,92 @@ export type Database = {
             columns: ['note_id'];
             isOneToOne: false;
             referencedRelation: 'notes';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      note_attachments: {
+        Row: {
+          id: string;
+          note_id: string;
+          user_id: string;
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+          byte_size: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          note_id: string;
+          user_id: string;
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+          byte_size: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          note_id?: string;
+          user_id?: string;
+          storage_path?: string;
+          filename?: string;
+          mime_type?: string;
+          byte_size?: number;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'note_attachments_note_owner_fkey';
+            columns: ['note_id', 'user_id'];
+            isOneToOne: false;
+            referencedRelation: 'notes';
+            referencedColumns: ['id', 'user_id'];
+          },
+          {
+            foreignKeyName: 'note_attachments_user_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      community_note_attachments: {
+        Row: {
+          id: string;
+          community_note_id: string;
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+          byte_size: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          community_note_id: string;
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+          byte_size: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          community_note_id?: string;
+          storage_path?: string;
+          filename?: string;
+          mime_type?: string;
+          byte_size?: number;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'community_note_attachments_community_note_id_fkey';
+            columns: ['community_note_id'];
+            isOneToOne: false;
+            referencedRelation: 'community_notes';
             referencedColumns: ['id'];
           },
         ];
@@ -856,6 +945,7 @@ export type Database = {
           used_in_generation: number;
           published_at: string;
           updated_at: string;
+          has_text: boolean;
         };
         Insert: {
           id?: string;
@@ -870,6 +960,7 @@ export type Database = {
           used_in_generation?: number;
           published_at?: string;
           updated_at?: string;
+          has_text?: boolean;
         };
         // All writes go through SECURITY DEFINER RPCs; direct table updates are
         // revoked for clients and exist here only for type completeness.
@@ -1048,6 +1139,27 @@ export type Database = {
         Args: { p_note_ids: string[]; p_title?: string };
         Returns: CommunityCompileResult[];
       };
+      save_note: {
+        Args: {
+          p_id?: string;
+          p_title: string;
+          p_content?: string;
+          p_subject?: MaterialSubject;
+          p_publish?: boolean;
+          p_attachments?: Json[];
+        };
+        Returns: Json;
+      };
+      get_community_note_attachments: {
+        Args: { p_id: string };
+        Returns: {
+          id: string;
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+          byte_size: number;
+        }[];
+      };
       get_public_profile: {
         Args: { p_user_id: string };
         Returns: PublicProfile;
@@ -1094,3 +1206,5 @@ export type TablesUpdate<Name extends keyof PublicSchema['Tables']> =
 
 export type Profile = Tables<'profiles'>;
 export type CommunityNote = Tables<'community_notes'>;
+export type NoteAttachment = Tables<'note_attachments'>;
+export type CommunityNoteAttachment = Tables<'community_note_attachments'>;

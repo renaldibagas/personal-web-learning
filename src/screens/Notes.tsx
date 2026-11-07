@@ -16,8 +16,10 @@ import { useAuth } from '../context/AuthContext';
 import { DataNotice, StudyContent } from '../components/StudyContent';
 import { supabase } from '../lib/supabase';
 import { readAll } from '../lib/study-data';
+import { createNoteAttachmentDownloadUrl } from '../lib/storage-upload';
 import { edgeErrorMessage, qaAnswer, type AnswerAction, type AnswerCitation, type QaAnswerRequest, type QaAnswerResult } from '../lib/edge-functions';
-import type { Tables } from '../../supabase/types';
+import NoteEditor, { type NoteEditorSaveDraft } from './NoteEditor';
+import type { NoteAttachment, Tables } from '../../supabase/types';
 
 type Props = {
   direction?: Direction;
@@ -31,9 +33,15 @@ type Props = {
   onStartStudy: () => void;
 };
 
-type Note = Tables<'notes'> & { sections: Tables<'note_sections'>[] };
+type Note = Tables<'notes'> & { sections: Tables<'note_sections'>[]; attachments: NoteAttachment[] };
 type Clarification = Tables<'clarifications'>;
 type NoteSelection = { noteId: string; sectionId: string | null; title: string; passage: string };
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
+  return `${Math.round(bytes / (1024 * 1024) * 100) / 100} MiB`;
+}
 
 function Citations({ citations }: { citations: AnswerCitation[] }) {
   const { t } = useI18n();
@@ -217,8 +225,14 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deleteController = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState<Localized | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
+  const [editorNoteId, setEditorNoteId] = useState<string | null>(null);
+  const [editorAttachments, setEditorAttachments] = useState<NoteAttachment[] | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
   const notes = state.userId === userId ? state.notes : [];
   const insights = state.userId === userId ? state.insights : [];
+  const editingNote = editorMode === 'edit' ? notes.find((n) => n.id === editorNoteId) ?? null : null;
   const note = notes.find((candidate) => candidate.id === selectedNoteId) ?? notes[0];
   const noteInsights = insights.filter((insight) => insight.note_id === note?.id || insight.note_id === null);
   const passage = note?.content.trim() || note?.sections.find((section) => section.content.trim())?.content || '';
@@ -239,9 +253,17 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
         .order('note_id').order('order_index').order('id').range(from, to).abortSignal(controller.signal)),
       readAll<Clarification>((from, to) => supabase.from('clarifications').select('*').eq('user_id', userId)
         .order('created_at', { ascending: false }).order('id').range(from, to).abortSignal(controller.signal)),
-    ]).then(([rows, sections, saved]) => {
+      readAll<NoteAttachment>((from, to) => supabase.from('note_attachments').select('*').eq('user_id', userId)
+        .order('created_at', { ascending: false }).range(from, to).abortSignal(controller.signal)),
+    ]).then(([rows, sections, saved, attachments]) => {
       if (controller.signal.aborted) return;
-      setState({ userId, notes: rows.map((row) => ({ ...row, sections: sections.filter((section) => section.note_id === row.id) })), insights: saved, loading: false, error: false });
+      const attachmentsByNote = new Map<string, NoteAttachment[]>();
+      for (const attachment of attachments) {
+        const list = attachmentsByNote.get(attachment.note_id) ?? [];
+        list.push(attachment);
+        attachmentsByNote.set(attachment.note_id, list);
+      }
+      setState({ userId, notes: rows.map((row) => ({ ...row, sections: sections.filter((section) => section.note_id === row.id), attachments: attachmentsByNote.get(row.id) ?? [] })), insights: saved, loading: false, error: false });
     }).catch(() => {
       if (!controller.signal.aborted) setState((previous) => ({ ...previous, loading: false, error: true }));
     });
@@ -292,12 +314,78 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
     }
   };
 
+  const openCreateNote = () => {
+    if (!userId) return;
+    setEditorNoteId(crypto.randomUUID());
+    setEditorAttachments([]);
+    setEditorMode('create');
+    setEditorOpen(true);
+  };
+
+  const openEditNote = (noteItem: Note | null) => {
+    if (!userId || !noteItem) return;
+    setEditorNoteId(noteItem.id);
+    setEditorAttachments(noteItem.attachments ?? []);
+    setEditorMode('edit');
+    setEditorOpen(true);
+  };
+
+  const saveNoteEditor = async (draft: NoteEditorSaveDraft) => {
+    if (!userId || !editorNoteId) return;
+    setSavingNote(true);
+    setNotice(null);
+    try {
+      const { error } = await supabase.rpc('save_note', {
+        p_id: editorNoteId,
+        p_title: draft.title,
+        p_content: draft.content,
+        p_subject: draft.subject,
+        p_publish: false,
+        p_attachments: draft.attachments.map((attachment) => ({
+          storage_path: attachment.storagePath,
+          filename: attachment.filename,
+          mime_type: attachment.mimeType,
+          byte_size: attachment.byteSize,
+        })),
+      });
+      if (error) throw error;
+      setSavingNote(false);
+      setEditorOpen(false);
+      setEditorMode(null);
+      setEditorNoteId(null);
+      setEditorAttachments(null);
+      setReload((version) => version + 1);
+      notify(copy(editorMode === 'create' ? 'Catatan disimpan.' : 'Catatan diperbarui.', editorMode === 'create' ? 'Note saved.' : 'Note updated.'));
+    } catch {
+      setSavingNote(false);
+      setNotice(copy('Catatan belum dapat disimpan. Periksa koneksimu, lalu coba lagi.', 'The note could not be saved. Check your connection, then try again.'));
+    }
+  };
+
+  const downloadAttachment = async (storagePath: string, filename: string) => {
+    if (!userId) return;
+    try {
+      const url = await createNoteAttachmentDownloadUrl(storagePath);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      setNotice(copy('Lampiran belum dapat diunduh. Coba lagi.', 'The attachment could not be downloaded. Try again.'));
+    }
+  };
+
   return <div className="notes-page">
     {cheerful && isCheerful(direction) && <ScreenStamp direction={direction} screen="notes" />}
     <PageHeading eyebrow={t('CATATAN / RUANG PEMAHAMANMU', 'NOTES / YOUR SPACE FOR UNDERSTANDING')}
       title={note?.title || t('Catatan belajarmu.', 'Your study notes.')}
       description={t('Baca catatanmu, telusuri bagian yang belum jelas, lalu simpan pemahaman baru.', 'Read your notes, explore unclear passages, and save new insights.')}
       action={<div className="pipeline-heading-actions"><Button onClick={() => setReload((version) => version + 1)} disabled={loading}><Icon name="flip" size={16} />{t('Perbarui', 'Refresh')}</Button>
+        <Button onClick={openCreateNote} disabled={!userId || loading}><Icon name="plus" size={17} />{t('Buat catatan baru', 'New note')}</Button>
         <Button onClick={() => ask()} disabled={!userId || !passage}><Icon name="question" size={17} />{t('Tanya catatan', 'Ask your notes')}</Button></div>} />
     {!userId ? <DataNotice>{loading ? t('Memuat sesi masuk…', 'Loading your session…') : t('Masuk untuk membaca catatan dan penjelasan tersimpan.', 'Sign in to read your notes and saved explanations.')}</DataNotice> : <>
       {loading && <DataNotice>{t('Memuat catatanmu…', 'Loading your notes…')}</DataNotice>}
@@ -315,6 +403,7 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
           <span><Icon name="book" size={15} />{number(note.sections.length)} {t('bagian catatan', 'note sections')}</span>
           <span><Icon name="clock" size={15} />{t(`Sekitar ${minutes} menit baca`, `About a ${minutes}-minute read`)}</span>
           <span>{t('Diperbarui', 'Updated')} {new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(note.updated_at))}</span>
+          {userId && <button className="text-button" onClick={() => openEditNote(note)} disabled={!userId || savingNote}>{savingNote ? t('Menyimpan…', 'Saving…') : t('Ubah catatan', 'Edit note')}</button>}
         </div>
         <div className="notes-layout">
           <aside className="note-sidebar">
@@ -337,6 +426,20 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
               <StudyContent text={section.content} />
               <button className="text-button" onClick={() => ask(section)} disabled={!section.content.trim()} aria-label={`${t('Tanya tentang', 'Ask about')}: ${section.title}`}>{t('Tanya bagian ini', 'Ask about this passage')}<Icon name="question" size={15} /></button>
             </section>)}
+            {note.attachments.length > 0 && <section className="note-attachments">
+              <h3><Icon name="image" size={15} />{t('Lampiran', 'Attachments')}</h3>
+              <ul className="note-attachment-list">
+                {note.attachments.map((attachment) => (
+                  <li key={attachment.id} className="note-attachment-item">
+                    <span className="muted">{attachment.mime_type.split('/')[0] === 'image' ? t('Gambar', 'Image') : t('Dokumen', 'Document')}</span>
+                    <button className="text-button" onClick={() => void downloadAttachment(attachment.storage_path, attachment.filename)} aria-label={`${t('Unduh', 'Download')}: ${attachment.filename}`}>
+                      {attachment.filename}
+                    </button>
+                    <span className="note-attachment-size">{`(${formatFileSize(attachment.byte_size)})`}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>}
             {!passage && <DataNotice>{t('Catatan ini belum memiliki isi.', 'This note has no content yet.')}</DataNotice>}
             <SavedInsights insights={noteInsights} deletingId={deletingId} onRemove={removeInsight} />
             <footer className="note-end"><span className="note-end-mark">∴</span><p>{t('Sudah terbaca. Sekarang coba ingat tanpa melihat.', 'You’ve read it. Now try recalling it without looking.')}</p><Button variant="primary" onClick={onStartStudy}>{t('Latih pemahamanmu', 'Practice what you’ve learned')}<Icon name="arrow" size={17} /></Button></footer>
@@ -346,6 +449,34 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
       {askSelection && note && askSelection.noteId === note.id && <NoteAssistant key={`${userId}/${askSelection.noteId}/${askSelection.sectionId ?? 'intro'}`}
         selection={askSelection} userId={userId} insights={insights} onClose={() => setAskSelection(null)} notify={notify}
         onSaved={(insight) => setState((previous) => previous.userId === userId ? { ...previous, insights: [insight, ...previous.insights] } : previous)} />}
+      <Dialog
+        title={editorMode === 'create' ? t('Buat catatan baru', 'Create new note') : t('Ubah catatan', 'Edit note')}
+        eyebrow={t('CATATAN DAN LAMPIRAN', 'NOTES AND ATTACHMENTS')}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditorMode(null);
+          setEditorNoteId(null);
+          setEditorAttachments(null);
+        }}
+      >
+        <NoteEditor
+          userId={userId}
+          note={editorMode === 'create'
+            ? { id: editorNoteId ?? '', title: '', content: '', subject: 'other' }
+            : editorMode === 'edit' && editingNote
+              ? { id: editingNote.id, title: editingNote.title, content: editingNote.content, subject: editingNote.subject }
+              : null}
+          attachments={editorAttachments}
+          onSave={saveNoteEditor}
+          onClose={() => {
+            setEditorOpen(false);
+            setEditorMode(null);
+            setEditorNoteId(null);
+            setEditorAttachments(null);
+          }}
+          busy={savingNote}
+        />
+      </Dialog>
     </>}
   </div>;
 }

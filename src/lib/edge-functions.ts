@@ -1,7 +1,7 @@
 import { FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js';
-import type { Json, MaterialType, Tables } from '../../supabase/types';
-import { copy, type Language, type Localized } from '../i18n';
-import { supabase } from './supabase';
+import type { Json, MaterialType, Tables } from '../../supabase/types.ts';
+import { copy, type Language, type Localized } from '../i18n.tsx';
+import { supabase } from './supabase.ts';
 
 export type EdgeError = {
   code: string;
@@ -10,14 +10,15 @@ export type EdgeError = {
 };
 
 export class EdgeFunctionError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly payload: unknown = null,
-    public readonly status?: number,
-  ) {
+  public readonly code: string;
+  public readonly payload: unknown;
+  public readonly status?: number;
+  constructor(code: string, message: string, payload: unknown = null, status?: number) {
     super(message);
     this.name = 'EdgeFunctionError';
+    this.code = code;
+    this.payload = payload;
+    this.status = status;
   }
 }
 

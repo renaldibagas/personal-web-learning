@@ -11,11 +11,12 @@ import {
   type UploadFileType,
 } from '../lib/edge-functions';
 import { supabase } from '../lib/supabase';
+import { uploadWithProgress } from '../lib/storage-upload';
 import { Button, Dialog, Icon } from '../ui';
 import './UploadDialog.css';
 
-const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const ACCEPTED_FILES = '.pdf,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.heic,.heif';
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
 type UploadStatus = 'idle' | 'uploading' | MaterialProcessingStatus;
 type UploadedFile = {
@@ -96,71 +97,6 @@ function pipelineError(cause: unknown, stage: 'uploading' | 'processing'): Local
   return stage === 'uploading'
     ? copy('Unggahan belum berhasil. Periksa koneksimu, lalu coba lagi.', 'The upload failed. Check your connection, then try again.')
     : copy('Pemrosesan belum berhasil. Berkas tetap tersimpan secara privat. Periksa koneksimu, lalu coba proses lagi.', 'Processing failed. Your file is still stored privately. Check your connection, then retry processing.');
-}
-
-// Signing uses the authenticated SDK/RLS. XHR supplies real byte progress without
-// changing the shared Supabase client's fetch implementation or exposing secrets.
-function uploadWithProgress(
-  signedUrl: string,
-  file: File,
-  mimeType: string,
-  signal: AbortSignal,
-  onProgress: (percentage: number) => void,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Upload cancelled.', 'AbortError'));
-      return;
-    }
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    request.open('PUT', signedUrl);
-    request.setRequestHeader('Content-Type', mimeType);
-    request.setRequestHeader('Cache-Control', 'max-age=3600');
-    request.setRequestHeader('x-upsert', 'false');
-    request.timeout = 120_000;
-    request.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0 && !signal.aborted) {
-        onProgress(Math.min(100, Math.round(event.loaded / event.total * 100)));
-      }
-    };
-    request.onload = () => {
-      cleanup();
-      if (request.status >= 200 && request.status < 300) {
-        resolve();
-      } else {
-        let payload: unknown = null;
-        try {
-          payload = JSON.parse(request.responseText) as unknown;
-        } catch {
-          // Storage gateways can return plain text instead of a structured error.
-        }
-        const detail = typeof payload === 'object' && payload !== null
-          ? payload as Record<string, unknown>
-          : null;
-        const code = typeof detail?.code === 'string'
-          ? detail.code
-          : typeof detail?.error === 'string' ? detail.error : 'storage_upload_failed';
-        reject(new EdgeFunctionError(code, 'The Storage upload failed.', payload, request.status));
-      }
-    };
-    request.onerror = request.ontimeout = () => {
-      cleanup();
-      reject(new EdgeFunctionError('network_error', 'The Storage upload could not complete.'));
-    };
-    request.onabort = () => {
-      cleanup();
-      reject(new DOMException('Upload cancelled.', 'AbortError'));
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      request.send(file);
-    } catch (cause: unknown) {
-      cleanup();
-      reject(cause);
-    }
-  });
 }
 
 export default function UploadDialog({

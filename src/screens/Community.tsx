@@ -9,7 +9,9 @@ import { StreakCounter, XPProgress } from '../components/Gamification';
 import { supabase } from '../lib/supabase';
 import { badges, gamificationSubjects, utcWeekStart } from '../lib/gamification';
 import { readAll, subjectName, utcDate } from '../lib/study-data';
+import { createNoteAttachmentDownloadUrl } from '../lib/storage-upload';
 import type { CommunityCompileResult, CommunityNoteFull, CommunityNoteSummary, CommunityPublishResult, MaterialSubject, Profile, Tables } from '../../supabase/types';
+import NoteEditor, { type NoteEditorSaveDraft } from './NoteEditor';
 import './phase6.css';
 import '../community.css';
 
@@ -455,9 +457,34 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
   </section>;
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
+  return `${Math.round(bytes / (1024 * 1024) * 100) / 100} MiB`;
+}
+
+async function downloadCommunityAttachment(storagePath: string, filename: string): Promise<void> {
+  try {
+    const url = await createNoteAttachmentDownloadUrl(storagePath);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch {
+    // Handled by callers with a notice.
+  }
+}
+
 function CommunityViewer({ note, onClose, onOpenProfile }: { note: CommunityNoteSummary; onClose: () => void; onOpenProfile?: (userId: string) => void }) {
-  const { local, language } = useI18n();
+  const { t, local, language } = useI18n();
   const [full, setFull] = useState<CommunityNoteFull | null>(null);
+  const [attachments, setAttachments] = useState<Array<{
+    id: string; storage_path: string; filename: string; mime_type: string; byte_size: number;
+  }>>([]);
   const [error, setError] = useState<Localized | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -467,6 +494,7 @@ function CommunityViewer({ note, onClose, onOpenProfile }: { note: CommunityNote
     setLoading(true);
     setError(null);
     setFull(null);
+    setAttachments([]);
     void (async () => {
       try {
         const { data, error: failure } = await supabase.rpc('get_community_note', { p_id: note.id })
@@ -475,9 +503,17 @@ function CommunityViewer({ note, onClose, onOpenProfile }: { note: CommunityNote
         if (!controller.signal.aborted) setFull(data);
       } catch (cause: unknown) {
         if (!controller.signal.aborted) setError(communityError(cause));
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
       }
+      try {
+        const { data, error: failure } = await supabase.rpc('get_community_note_attachments', { p_id: note.id })
+          .abortSignal(controller.signal);
+        if (!failure && data) {
+          if (!controller.signal.aborted) setAttachments(data);
+        }
+      } catch {
+        // Attachments are optional; a failure here must not hide the note body.
+      }
+      if (!controller.signal.aborted) setLoading(false);
     })();
     return () => controller.abort();
   }, [note.id, revision]);
@@ -491,32 +527,23 @@ function CommunityViewer({ note, onClose, onOpenProfile }: { note: CommunityNote
       {loading && <DataNotice>{local(communityText.loading)}</DataNotice>}
       {error && <DataNotice error>{local(error)}{' '}<Button type="button" onClick={() => setRevision((value) => value + 1)}>{local(communityText.retry)}</Button></DataNotice>}
       {full && <CommunityNoteBody body={full.body} />}
+      {attachments.length > 0 && <section className="community-viewer-attachments">
+        <h3><Icon name="image" size={15} />{t('Lampiran', 'Attachments')}</h3>
+        <ul className="note-attachment-list">
+          {attachments.map((attachment) => (
+            <li key={attachment.id} className="note-attachment-item">
+              <span className="muted">{attachment.mime_type.split('/')[0] === 'image' ? t('Gambar', 'Image') : t('Dokumen', 'Document')}</span>
+              <button className="text-button" onClick={() => void downloadCommunityAttachment(attachment.storage_path, attachment.filename)} aria-label={`${t('Unduh', 'Download')}: ${attachment.filename}`}>
+                {attachment.filename}
+              </button>
+              <span className="note-attachment-size">{`(${formatFileSize(attachment.byte_size)})`}</span>
+            </li>
+          ))}
+        </ul>
+      </section>}
       <div className="dialog-actions"><Button type="button" onClick={onClose}><Icon name="back" size={16} />{local(communityText.back)}</Button></div>
     </div>
   </Dialog>;
-}
-
-type CommunityDraft = { title: string; content: string; subject: MaterialSubject; week: string; tags: string };
-type CommunityDraftErrors = Partial<Record<keyof CommunityDraft, Localized>>;
-
-function communityDraftErrors(draft: CommunityDraft): CommunityDraftErrors {
-  const errors: CommunityDraftErrors = {};
-  const titleLength = characterCount(draft.title.trim());
-  const contentLength = characterCount(draft.content.trim());
-  if (titleLength < 1 || titleLength > COMMUNITY_TITLE_LIMIT) errors.title = communityText.titleError;
-  if (contentLength < 1 || contentLength > COMMUNITY_CONTENT_LIMIT) errors.content = communityText.contentError;
-  if (!gamificationSubjects.includes(draft.subject)) errors.subject = communityText.subjectError;
-  if (draft.week) {
-    const date = new Date(`${draft.week}T00:00:00Z`);
-    const latest = new Date(`${utcWeekStart(utcDate())}T00:00:00Z`);
-    latest.setUTCDate(latest.getUTCDate() + 366);
-    if (!Number.isFinite(date.getTime()) || utcDate(date) !== draft.week || date.getUTCDay() !== 1
-      || draft.week < '2024-01-01' || date > latest) errors.week = communityText.weekError;
-  }
-  const tags = Array.from(new Set(draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean)));
-  if (tags.length > 8 || tags.some((tag) => characterCount(tag) > 24)
-    || tags.reduce((sum, tag) => sum + characterCount(tag), 0) > 192) errors.tags = communityText.tagsError;
-  return errors;
 }
 
 function CommunityComposer({ onClose, onPublished }: {
@@ -525,107 +552,108 @@ function CommunityComposer({ onClose, onPublished }: {
 }) {
   const { local, number } = useI18n();
   const { user } = useAuth();
-  const [draft, setDraft] = useState<CommunityDraft>(() => ({ title: '', content: '', subject: 'other', week: utcWeekStart(utcDate()), tags: '' }));
-  const [errors, setErrors] = useState<CommunityDraftErrors>({});
+  const [week, setWeek] = useState(utcWeekStart(utcDate()));
+  const [tags, setTags] = useState('');
+  const [errors, setErrors] = useState<{ week?: Localized; tags?: Localized; subject?: Localized }>({});
   const [failure, setFailure] = useState<Localized | null>(null);
   const [saving, setSaving] = useState(false);
-  const request = useRef<AbortController | null>(null);
   const latestWeek = new Date(`${utcWeekStart(utcDate())}T00:00:00Z`);
   latestWeek.setUTCDate(latestWeek.getUTCDate() + 366);
-  const contentLength = characterCount(draft.content);
 
-  useEffect(() => () => request.current?.abort(), []);
-
-  const update = <Key extends keyof CommunityDraft,>(key: Key, value: CommunityDraft[Key]) => {
-    const next = { ...draft, [key]: value };
-    setDraft(next);
-    setErrors((previous) => ({ ...previous, [key]: communityDraftErrors(next)[key] }));
-    setFailure(null);
-  };
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (request.current) return;
+  const handlePublish = async (draft: NoteEditorSaveDraft) => {
     if (!user) { setFailure(communityText.signIn); return; }
-    const invalid = communityDraftErrors(draft);
-    setErrors(invalid);
-    setFailure(null);
-    if (Object.keys(invalid).length > 0) {
-      const field = Object.keys(invalid)[0];
-      document.getElementById(`community-draft-${field}`)?.focus();
-      return;
+    if (draft.title.trim().length < 1 || draft.title.trim().length > COMMUNITY_TITLE_LIMIT) {
+      setErrors({ subject: communityText.titleError }); return;
     }
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true);
-    try {
-      const { data, error } = await supabase.rpc('create_community_note', {
-        p_title: draft.title.trim(), p_content: draft.content.trim(), p_subject: draft.subject,
-        ...(draft.week ? { p_week_start: draft.week } : {}),
-        p_tags: Array.from(new Set(draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean))),
-      }).abortSignal(controller.signal).single<CommunityPublishResult>();
-      if (error || !data) throw error ?? new Error('note_not_available');
-      if (!controller.signal.aborted) onPublished(data);
-    } catch (cause: unknown) {
-      if (controller.signal.aborted) return;
-      const fields: Record<string, keyof CommunityDraft> = {
-        invalid_title: 'title', empty_note: 'content', invalid_subject: 'subject', invalid_week_start: 'week', invalid_tags: 'tags',
-      };
-      const field = fields[communityErrorCode(cause)];
-      if (field) { setErrors({ [field]: communityError(cause) }); document.getElementById(`community-draft-${field}`)?.focus(); }
-      else setFailure(communityError(cause));
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        if (!controller.signal.aborted) setSaving(false);
+    if (draft.content.length > 0 && characterCount(draft.content) > COMMUNITY_CONTENT_LIMIT) {
+      setErrors({ subject: communityText.contentError }); return;
+    }
+    if (!gamificationSubjects.includes(draft.subject)) {
+      setErrors({ subject: communityText.subjectError }); return;
+    }
+    if (week) {
+      const date = new Date(`${week}T00:00:00Z`);
+      if (!Number.isFinite(date.getTime()) || utcDate(date) !== week || date.getUTCDay() !== 1
+        || week < '2024-01-01' || date > latestWeek) {
+        setErrors({ week: communityText.weekError }); return;
       }
     }
+    const tagList = Array.from(new Set(tags.split(',').map((tag) => tag.trim()).filter(Boolean)));
+    if (tagList.length > 8 || tagList.some((tag) => characterCount(tag) > 24)
+      || tagList.reduce((sum, tag) => sum + characterCount(tag), 0) > 192) {
+      setErrors({ tags: communityText.tagsError }); return;
+    }
+    if (draft.content.length === 0 && draft.attachments.length === 0) {
+      setFailure(communityText.contentError); return;
+    }
+    setErrors({}); setFailure(null);
+    setSaving(true);
+    const noteId = crypto.randomUUID();
+    try {
+      // 1. Create the private note and register attachments (not yet published).
+      const { error: saveError } = await supabase.rpc('save_note', {
+        p_id: noteId,
+        p_title: draft.title.trim(),
+        p_content: draft.content.trim(),
+        p_subject: draft.subject,
+        p_publish: false,
+        p_attachments: draft.attachments.map((attachment) => ({
+          storage_path: attachment.storagePath,
+          filename: attachment.filename,
+          mime_type: attachment.mimeType,
+          byte_size: attachment.byteSize,
+        })),
+      });
+      if (saveError) throw saveError;
+      // 2. Publish to the community shelf (+20 XP on first publish, week/tags set here).
+      const { data, error } = await supabase.rpc('publish_community_note', {
+        p_note_id: noteId,
+        p_subject: draft.subject,
+        ...(week ? { p_week_start: week } : {}),
+        p_tags: tagList,
+      }).single<CommunityPublishResult>();
+      if (error || !data) throw error ?? new Error('note_not_available');
+      onPublished(data);
+    } catch (cause: unknown) {
+      setSaving(false);
+      const fields: Record<string, 'week' | 'tags' | 'subject'> = {
+        invalid_subject: 'subject', invalid_week_start: 'week', invalid_tags: 'tags',
+      };
+      const field = fields[communityErrorCode(cause)];
+      if (field) { setErrors({ [field]: communityError(cause) }); }
+      else setFailure(communityError(cause));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const fieldError = (field: keyof CommunityDraft) => errors[field]
-    ? <span id={`community-draft-${field}-error`} className="community-field-error" role="alert">{local(errors[field])}</span> : null;
-
   return <Dialog title={local(communityText.write)} onClose={() => { if (!saving) onClose(); }}>
-    <form className="community-form" onSubmit={(event) => void submit(event)} noValidate>
-      <p className="community-help">{local(communityText.privacy)}</p>
-      <fieldset disabled={saving}>
-        <label className="community-field" htmlFor="community-draft-title"><span>{local(communityText.title)}</span>
-          <input id="community-draft-title" value={draft.title} required aria-invalid={Boolean(errors.title)}
-            aria-describedby={`community-title-count${errors.title ? ' community-draft-title-error' : ''}`} onChange={(event) => update('title', event.target.value)} />
-          <span id="community-title-count" className={`community-char-count ${characterCount(draft.title) > COMMUNITY_TITLE_LIMIT ? 'is-over-limit' : ''}`}>
-            {number(characterCount(draft.title))} / {number(COMMUNITY_TITLE_LIMIT)}</span>
-          {fieldError('title')}</label>
-        <label className="community-field" htmlFor="community-draft-content"><span>{local(communityText.content)}</span>
-          <textarea id="community-draft-content" value={draft.content} rows={12} required aria-invalid={Boolean(errors.content)}
-            aria-describedby={`community-content-help community-content-count${errors.content ? ' community-draft-content-error' : ''}`}
-            onChange={(event) => update('content', event.target.value)} />
-          <span id="community-content-count" className={`community-char-count ${contentLength > COMMUNITY_CONTENT_LIMIT ? 'is-over-limit' : ''}`}>
-            {number(contentLength)} / {number(COMMUNITY_CONTENT_LIMIT)}</span>
-          <span id="community-content-help" className="community-help">{local(communityText.contentHelp)}</span>{fieldError('content')}</label>
-        <div className="community-form-row">
-          <label className="community-field" htmlFor="community-draft-subject"><span>{local(communityText.subject)}</span>
-            <select id="community-draft-subject" value={draft.subject} aria-invalid={Boolean(errors.subject)}
-              aria-describedby={errors.subject ? 'community-draft-subject-error' : undefined}
-              onChange={(event) => update('subject', event.target.value as MaterialSubject)}>
-              {gamificationSubjects.map((subject) => <option key={subject} value={subject}>{local(subjectName(subject))}</option>)}
-            </select>{fieldError('subject')}</label>
-          <label className="community-field" htmlFor="community-draft-week"><span>{local(communityText.week)}</span>
-            <input id="community-draft-week" type="date" min="2024-01-01" max={utcDate(latestWeek)} step={7} value={draft.week}
-              aria-invalid={Boolean(errors.week)} aria-describedby={`community-week-help${errors.week ? ' community-draft-week-error' : ''}`}
-              onChange={(event) => update('week', event.target.value)} />{fieldError('week')}</label>
-        </div>
-        <p id="community-week-help" className="community-help">{local(communityText.weekHelp)}</p>
-        <label className="community-field" htmlFor="community-draft-tags"><span>{local(communityText.tags)}</span>
-          <input id="community-draft-tags" value={draft.tags} aria-invalid={Boolean(errors.tags)}
-            aria-describedby={`community-tags-help${errors.tags ? ' community-draft-tags-error' : ''}`} onChange={(event) => update('tags', event.target.value)} />
-          <span id="community-tags-help" className="community-help">{local(communityText.tagsHelp)}</span>{fieldError('tags')}</label>
-      </fieldset>
-      {failure && <DataNotice error>{local(failure)}</DataNotice>}
-      {saving && <p className="community-help" role="status">{local(communityText.saving)}</p>}
-      <div className="dialog-actions"><Button type="button" disabled={saving} onClick={onClose}>{local(communityText.cancel)}</Button>
-        <Button type="submit" variant="primary" disabled={saving || !user || characterCount(draft.content.trim()) > COMMUNITY_CONTENT_LIMIT
-          || characterCount(draft.title.trim()) > COMMUNITY_TITLE_LIMIT}>{local(communityText.publish)}</Button></div>
-    </form>
+    <p className="community-help">{local(communityText.privacy)}</p>
+    <NoteEditor
+      userId={user?.id ?? ''}
+      note={null}
+      attachments={null}
+      onSave={handlePublish}
+      onClose={onClose}
+      busy={saving}
+    />
+    <div className="community-form-row">
+      <label className="community-field" htmlFor="community-draft-week"><span>{local(communityText.week)}</span>
+        <input id="community-draft-week" type="date" min="2024-01-01" max={utcDate(latestWeek)} step={7} value={week}
+          aria-invalid={Boolean(errors.week)} aria-describedby={`community-week-help${errors.week ? ' community-draft-week-error' : ''}`}
+          onChange={(event) => { setWeek(event.target.value); setErrors((previous) => ({ ...previous, week: undefined })); }} />
+        {errors.week && <span id="community-draft-week-error" className="community-field-error" role="alert">{local(errors.week)}</span>}
+      </label>
+    </div>
+    <p id="community-week-help" className="community-help">{local(communityText.weekHelp)}</p>
+    <label className="community-field" htmlFor="community-draft-tags"><span>{local(communityText.tags)}</span>
+      <input id="community-draft-tags" value={tags} aria-invalid={Boolean(errors.tags)}
+        aria-describedby={`community-tags-help${errors.tags ? ' community-draft-tags-error' : ''}`} onChange={(event) => { setTags(event.target.value); setErrors((previous) => ({ ...previous, tags: undefined })); }} />
+      {errors.tags && <span id="community-draft-tags-error" className="community-field-error" role="alert">{local(errors.tags)}</span>}
+      <span id="community-tags-help" className="community-help">{local(communityText.tagsHelp)}</span>
+    </label>
+    {failure && <DataNotice error>{local(failure)}</DataNotice>}
+    {saving && <p className="community-help" role="status">{local(communityText.saving)}</p>}
   </Dialog>;
 }
 
