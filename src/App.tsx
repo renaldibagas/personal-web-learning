@@ -19,6 +19,7 @@ import Dashboard from './screens/Dashboard';
 import Study from './screens/Study';
 import Notes from './screens/Notes';
 import Community from './screens/Community';
+import PublicProfile from './screens/PublicProfile';
 import Admin from './screens/Admin';
 import Settings from './screens/Settings';
 import UploadDialog from './screens/UploadDialog';
@@ -31,7 +32,7 @@ import SignInScreen from './screens/SignIn';
 import SignUpScreen from './screens/SignUp';
 import './screens/auth.css';
 
-type AppScreen = Screen | 'admin';
+type AppScreen = Screen | 'admin' | 'public-profile';
 
 function LanguageSwitch() {
   const { language, setLanguage, t } = useI18n();
@@ -78,6 +79,7 @@ function LabBar({
   darkMode,
   onDarkModeChange,
   onSettings,
+  onOpenPublicProfile,
   notify,
 }: {
   direction: Direction | null;
@@ -86,6 +88,7 @@ function LabBar({
   darkMode: boolean;
   onDarkModeChange: (value: boolean) => void;
   onSettings: () => void;
+  onOpenPublicProfile: (userId: string) => void;
   notify: (message: Localized) => void;
 }) {
   const { t } = useI18n();
@@ -119,6 +122,7 @@ function LabBar({
             showOnDesktop={direction === null}
             onOpenSettings={onSettings}
             onOpenChooser={onReset}
+            onOpenPublicProfile={onOpenPublicProfile}
             notify={notify}
           />
           <button
@@ -151,6 +155,7 @@ function Navigation({
   direction,
   onOpenSettings,
   onOpenChooser,
+  onOpenPublicProfile,
   notify,
 }: {
   screen: AppScreen;
@@ -158,6 +163,7 @@ function Navigation({
   direction?: Direction;
   onOpenSettings: () => void;
   onOpenChooser: () => void;
+  onOpenPublicProfile: (userId: string) => void;
   notify: (message: Localized) => void;
 }) {
   const { t, local } = useI18n();
@@ -183,8 +189,8 @@ function Navigation({
           {visibleNavigation.map((item) => (
             <button
               key={item.id}
-              className={`nav-item ${screen === item.id ? 'active' : ''}`}
-              aria-current={screen === item.id ? 'page' : undefined}
+              className={`nav-item ${screen === item.id || (screen === 'public-profile' && item.id === 'community') ? 'active' : ''}`}
+              aria-current={screen === item.id || (screen === 'public-profile' && item.id === 'community') ? 'page' : undefined}
               onClick={() => onNavigate(item.id)}
             >
               <span className="nav-order">{item.number}</span>
@@ -209,6 +215,7 @@ function Navigation({
           <ProfileMenu
             onOpenSettings={onOpenSettings}
             onOpenChooser={onOpenChooser}
+            onOpenPublicProfile={onOpenPublicProfile}
             notify={notify}
           />
         </div>
@@ -220,8 +227,8 @@ function Navigation({
         {visibleNavigation.map((item) => (
           <button
             key={item.id}
-            className={screen === item.id ? 'active' : ''}
-            aria-current={screen === item.id ? 'page' : undefined}
+            className={screen === item.id || (screen === 'public-profile' && item.id === 'community') ? 'active' : ''}
+            aria-current={screen === item.id || (screen === 'public-profile' && item.id === 'community') ? 'page' : undefined}
             aria-label={local(item.label)}
             onClick={() => onNavigate(item.id)}
           >
@@ -240,6 +247,7 @@ function StudyApp() {
     user,
     profile,
     loading: authLoading,
+    error: authError,
     refreshProfile,
     updateProfile,
   } = useAuth();
@@ -262,6 +270,7 @@ function StudyApp() {
       ? null
       : directions.find((item) => item.id === storedDirection)?.id ?? 'kertas';
   const [screen, setScreen] = useState<AppScreen>('dashboard');
+  const [publicProfileUserId, setPublicProfileUserId] = useState<string | null>(null);
   const [studySubject, setStudySubject] = useState<SubjectFilter>('all');
   const [studyTab, setStudyTab] = useState<StudyTab>('flashcards');
   const [localMaterials, setLocalMaterials] = useStoredState<Material[]>(
@@ -282,7 +291,6 @@ function StudyApp() {
   const [previewDirection, setPreviewDirection] = useState<Direction | null>(
     null,
   );
-  const [previewDarkMode, setPreviewDarkMode] = useState<boolean>(darkMode);
   const effectiveDirection = direction ?? 'kertas';
   const effectiveDarkMode = darkMode;
   const mainRef = useRef<HTMLElement>(null);
@@ -355,9 +363,12 @@ function StudyApp() {
       mainRef.current?.focus({ preventScroll: true }),
     );
   };
+  const openPublicProfile = (userId: string) => {
+    setPublicProfileUserId(userId);
+    navigate('public-profile');
+  };
   const openSettings = () => {
     setPreviewDirection(null);
-    setPreviewDarkMode(darkMode);
     navigate('settings');
   };
   const resetDirection = () => {
@@ -407,24 +418,26 @@ function StudyApp() {
   };
   const changeDarkMode = (next: boolean) => {
     setDarkMode(next);
-    if (profile) void updateProfile({ dark_mode: next }).catch(() => {
-      /* Dark-mode sync failure is non-fatal; UI already reflects the choice. */
-    });
+    const syncFailed = () => setToast(copy(
+      'Mode tampilan tersimpan di perangkat ini, tetapi belum tersinkron ke akunmu.',
+      'The display mode is saved on this device but not synced to your account.',
+    ));
+    if (profile) void updateProfile({ dark_mode: next }).then(({ error }) => {
+      if (error) syncFailed();
+    }).catch(syncFailed);
   };
   const cancelTheme = () => {
     setPreviewDirection(null);
-    setPreviewDarkMode(darkMode);
     navigate('dashboard');
   };
   const applyTheme = () => {
     if (!previewDirection) return;
     setDirection(previewDirection);
     setChooserOpen(false);
-    setDarkMode(previewDarkMode);
     setOnboardingDone(true);
     persistTheme(
       previewDirection,
-      previewDarkMode,
+      darkMode,
       !profile?.theme_selected_at,
     );
     navigate('dashboard');
@@ -440,14 +453,19 @@ function StudyApp() {
   const openMaterial = (id: string) =>
     setOpenedMaterial(allMaterials.find((item) => item.id === id) ?? null);
 
-  if (!profile && authLoading) {
+  if (!profile) {
     return (
       <div className="app theme-kertas is-light is-auth">
         <div id="app-content">
           <main className="auth-shell" id="main-content">
-            <p className="auth-intro" role="status">
-              {t('Menyiapkan ruang belajarmu…', 'Preparing your study space…')}
+            <p className="auth-intro" role={authLoading ? 'status' : 'alert'}>
+              {authLoading
+                ? t('Menyiapkan ruang belajarmu…', 'Preparing your study space…')
+                : authError ?? t('Profilmu belum dapat dimuat.', 'Your profile could not be loaded.')}
             </p>
+            {!authLoading && <Button type="button" onClick={refreshProfile}>
+              {t('Coba lagi', 'Retry')}
+            </Button>}
           </main>
         </div>
       </div>
@@ -456,7 +474,7 @@ function StudyApp() {
 
   return (
     <div
-      className={`app theme-${effectiveDirection} ${effectiveDarkMode ? 'is-dark' : 'is-light'} ${direction || screen === 'settings' ? 'is-preview' : 'is-chooser'}`}
+      className={`app theme-${effectiveDirection} ${effectiveDarkMode ? 'is-dark' : 'is-light'} ${direction || screen === 'settings' || screen === 'public-profile' ? 'is-preview' : 'is-chooser'}`}
     >
       <div id="app-content">
         <a className="skip-link" href="#main-content">
@@ -469,9 +487,10 @@ function StudyApp() {
           darkMode={effectiveDarkMode}
           onDarkModeChange={changeDarkMode}
           onSettings={openSettings}
+          onOpenPublicProfile={openPublicProfile}
           notify={setToast}
         />
-        {direction || screen === 'settings' ? (
+        {direction || screen === 'settings' || screen === 'public-profile' ? (
           <div
             className={
               direction ? 'workspace' : 'workspace workspace-onboarding'
@@ -484,6 +503,7 @@ function StudyApp() {
                 direction={effectiveDirection}
                 onOpenSettings={openSettings}
                 onOpenChooser={resetDirection}
+                onOpenPublicProfile={openPublicProfile}
                 notify={setToast}
               />
             )}
@@ -543,9 +563,12 @@ function StudyApp() {
                     cheerful={isCheerful(effectiveDirection)}
                     notify={setToast}
                     onOpenAdmin={() => navigate('admin')}
+                    onOpenPublicProfile={openPublicProfile}
                   />
                 )}
                 {screen === 'admin' && <Admin notify={setToast} />}
+                {screen === 'public-profile' && publicProfileUserId && <PublicProfile key={publicProfileUserId}
+                  userId={publicProfileUserId} onBack={() => navigate('community')} />}
                 {screen === 'settings' && (
                   <Settings
                     direction={direction}

@@ -1,7 +1,9 @@
 // This module is imported only by Edge Functions, never by the Vite application.
-// Temporary server-side credential, as requested. Rotate before publishing this repo.
-export const GEMINI_API_KEY =
-  "AQ.Ab8RN6Jie6VXgga1KlI4GARU1JsG-BKnR4-K35l2uakaxXRo-Q";
+// Configure the credential in Supabase Edge secrets; never store it in source.
+export function getGeminiApiKey(): string {
+  return Deno.env.get("GEMINI_API_KEY")?.trim() ?? "";
+}
+
 export const GEMINI_MODEL = "gemini-2.5-flash";
 export const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta";

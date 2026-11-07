@@ -16,7 +16,8 @@ import {
   isPublicIp,
   ocrDocument,
 } from "./extract.ts";
-import type { GeminiClient } from "./gemini.ts";
+import { GeminiClient } from "./gemini.ts";
+import { HttpError, z } from "./http.ts";
 import { generateReviewedBatch } from "./generation.ts";
 import { coverageReport, groundCitations, validateMcq } from "./grounding.ts";
 import {
@@ -64,6 +65,38 @@ function stubModel(responses: unknown[]): GeminiClient {
     },
   } as unknown as GeminiClient;
 }
+
+Deno.test("missing model credentials fail before quota reservation or network work", async () => {
+  const previous = Deno.env.get("GEMINI_API_KEY");
+  let reservations = 0;
+  const db = {
+    rpc: () => {
+      reservations += 1;
+      throw new Error("A missing credential must not consume quota.");
+    },
+  } as unknown as ConstructorParameters<typeof GeminiClient>[0];
+  try {
+    for (const value of [null, "   "]) {
+      if (value === null) Deno.env.delete("GEMINI_API_KEY");
+      else Deno.env.set("GEMINI_API_KEY", value);
+      await rejects(
+        () =>
+          new GeminiClient(db, userId).json(
+            "test",
+            "test",
+            z.object({ value: z.string() }),
+          ),
+        (error: unknown) =>
+          error instanceof HttpError && error.status === 503 &&
+          error.code === "model_not_configured",
+      );
+    }
+    equal(reservations, 0);
+  } finally {
+    if (previous === undefined) Deno.env.delete("GEMINI_API_KEY");
+    else Deno.env.set("GEMINI_API_KEY", previous);
+  }
+});
 
 Deno.test("KaTeX syntax validation rejects malformed and unsafe formulas", () => {
   equal(validateFormula("\\frac{1}{2} + x^2").valid, true);

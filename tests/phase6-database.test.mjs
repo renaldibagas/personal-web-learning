@@ -41,11 +41,11 @@ await test('Phase 6 SQL: real Postgres rewards, RLS, admin actions, invitations,
       create role service_role nologin bypassrls;
       create schema auth;
       create schema storage;
-      create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', email_confirmed_at timestamptz);
+      create table auth.users (id uuid primary key, email varchar(255), raw_user_meta_data jsonb default '{}', email_confirmed_at timestamptz);
       create function auth.uid() returns uuid language sql stable set search_path = '' as $$
         select nullif(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid;
       $$;
-      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint);
+      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
       create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
       alter table storage.objects enable row level security;
       create function storage.foldername(name text) returns text[] language sql immutable set search_path = '' as $$
@@ -167,7 +167,9 @@ await test('Phase 6 SQL: real Postgres rewards, RLS, admin actions, invitations,
       assert.ok(own.badges.includes('xp_100'));
       await actor('anon');
       assert.equal(Number(await value('select count(*) as result from public.weekly_leaderboard where id = $1', [people.learner])), 0);
-      assert.equal(Number(await value('select count(*) as result from public.leaderboard where id = $1', [people.learner])), 0);
+      // The legacy leaderboard view is owner/service-only since it discloses
+      // roles anonymously (SQLSTATE 42501 for client roles).
+      await assert.rejects(value('select count(*) as result from public.leaderboard where id = $1', [people.learner]), /permission denied/);
       await actor('authenticated', people.learner);
       await db.query('update public.profiles set ghost_mode = false where id = $1', [people.learner]);
     });

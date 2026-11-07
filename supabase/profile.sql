@@ -1,6 +1,6 @@
 -- Phase 8: profiles (name, avatar, theme onboarding) and avatar Storage.
--- Apply AFTER schema.sql, then reapply gamification.sql so the weekly
--- leaderboard view includes display_name and avatar_url.
+-- Apply AFTER schema.sql, then apply gamification.sql and community.sql.
+-- The weekly board uses learner codes; community authors opt to share profiles.
 -- Safe to rerun. Existing accounts are marked as already onboarded once; new
 -- accounts start with theme_selected_at = null and see the theme chooser after
 -- their first sign-in.
@@ -13,19 +13,22 @@ alter table public.profiles add column if not exists dark_mode boolean not null 
 
 do $$
 begin
-  -- theme_selected_at is added by schema.sql's CREATE TABLE / ALTER TABLE above.
--- New accounts keep it null (see chooser); existing accounts are backfilled by
--- the UPDATE below this block.
+  -- Backfill only during the original column upgrade. A rerun must never mark
+  -- newly registered accounts as onboarded before they choose a theme.
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'profiles'
+      and column_name = 'theme_selected_at'
+  ) then
+    alter table public.profiles add column theme_selected_at timestamptz;
+    update public.profiles set theme_selected_at = now();
+  end if;
 end
 $$;
 
 alter table public.profiles drop constraint if exists profiles_theme_check;
 alter table public.profiles add constraint profiles_theme_check
   check (theme is null or theme in ('kertas', 'malam', 'sinyal', 'taman', 'sorak', 'kopi'));
-
--- Backfill existing accounts as already onboarded so they do not see the
--- chooser again. New accounts keep theme_selected_at = null until they pick.
-update public.profiles set theme_selected_at = now() where theme_selected_at is null;
 
 -- Fill names from trusted auth metadata for accounts created before this
 -- migration. New accounts are handled by the updated trigger below.
@@ -56,7 +59,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, lang, display_name)
+  insert into public.profiles (id, lang, display_name, learner_code)
   values (
     new.id,
     case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end,
@@ -67,7 +70,9 @@ begin
         nullif(split_part(coalesce(new.email, ''), '@', 1), '')
       ),
       60
-    )
+    ),
+    -- Seed-stable public identity for the weekly board (never the real name).
+    upper(substr(encode(sha256(convert_to(new.id::text, 'utf8')), 'hex'), 1, 8))
   )
   on conflict (id) do nothing;
   return new;
@@ -81,10 +86,10 @@ revoke update (display_name, avatar_url, theme, dark_mode, theme_selected_at)
 grant update (display_name, avatar_url, theme, dark_mode, theme_selected_at)
   on public.profiles to authenticated;
 
--- The weekly leaderboard view (including display_name and avatar_url) lives in
--- gamification.sql. Reapply gamification.sql after this file to refresh it.
+-- The anonymized weekly leaderboard lives in gamification.sql. Apply that file
+-- after this one to keep its grants and trusted gamification RPCs installed.
 
--- Public avatars keep leaderboard/profile images cheap to render. Writes stay
+-- Public avatars keep community/profile images cheap to render. Writes stay
 -- scoped to the owner's <auth.uid()>/ folder. Listing is owner-only.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (

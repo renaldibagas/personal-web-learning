@@ -240,7 +240,7 @@ create or replace view public.weekly_leaderboard with (security_barrier = true) 
       case when p.last_activity between (pg_catalog.now() at time zone 'UTC')::date - 1
         and (pg_catalog.now() at time zone 'UTC')::date then p.streak else 0 end as streak,
       a.cards_reviewed, a.reviews, p.ghost_mode,
-      p.display_name, p.avatar_url
+      p.learner_code as display_name, null::text as avatar_url
     from activity a join public.profiles p on p.id = a.user_id cross join this_week w
     where not p.ghost_mode;
 revoke all on public.weekly_leaderboard from public, anon, authenticated;
@@ -267,7 +267,7 @@ begin
   end if;
   return query select p.id,
     coalesce(nullif(pg_catalog.btrim(u.raw_user_meta_data ->> 'full_name'), ''), pg_catalog.split_part(u.email, '@', 1), 'Pengguna'),
-    coalesce(u.email, ''), p.role, p.daily_cap, p.xp, p.streak, count(*) over ()
+    coalesce(u.email, '')::text, p.role, p.daily_cap, p.xp, p.streak, count(*) over ()
     from public.profiles p join auth.users u on u.id = p.id
     where p_search = '' or pg_catalog.strpos(pg_catalog.lower(coalesce(u.email, '')), pg_catalog.lower(p_search)) > 0
       or pg_catalog.strpos(pg_catalog.lower(coalesce(u.raw_user_meta_data ->> 'full_name', '')), pg_catalog.lower(p_search)) > 0

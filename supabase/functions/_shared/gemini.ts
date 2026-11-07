@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.57.4";
 import {
-  GEMINI_API_KEY,
   GEMINI_BASE_URL,
   GEMINI_MODEL,
+  getGeminiApiKey,
   LIMITS,
 } from "./config.ts";
 import { recordTokens, reserveUsage } from "./db.ts";
@@ -55,6 +55,14 @@ export class GeminiClient {
       deadline?: number;
     } = {},
   ): Promise<T> {
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      throw new HttpError(
+        503,
+        "model_not_configured",
+        "The model service is not configured.",
+      );
+    }
     const parts: GeminiPart[] = [{ text: prompt }];
     if (options.inlineData) parts.push({ inlineData: options.inlineData });
     const body = {
@@ -88,7 +96,7 @@ export class GeminiClient {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              "x-goog-api-key": GEMINI_API_KEY,
+              "x-goog-api-key": apiKey,
             },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(

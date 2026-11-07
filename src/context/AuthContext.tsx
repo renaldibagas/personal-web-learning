@@ -200,7 +200,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const controller = new AbortController();
-    setProfileState({ userId, profile: null, loading: true, error: null });
+    // Background refreshes must not unmount an active study session. A different
+    // account still starts with no profile, so private state never crosses users.
+    setProfileState((previous) => ({
+      userId,
+      profile: previous.userId === userId ? previous.profile : null,
+      loading: true,
+      error: null,
+    }));
 
     void (async () => {
       try {
@@ -211,16 +218,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .abortSignal(controller.signal)
           .maybeSingle();
         if (!active) return;
-        setProfileState({
+        setProfileState((previous) => ({
           userId,
-          profile: data,
+          profile: error && previous.userId === userId ? previous.profile : data,
           loading: false,
           error:
             error ?? (data ? null : new Error('No profile found for this account.')),
-        });
+        }));
       } catch (cause: unknown) {
         if (!active) return;
-        setProfileState({ userId, profile: null, loading: false, error: cause });
+        setProfileState((previous) => ({
+          userId,
+          profile: previous.userId === userId ? previous.profile : null,
+          loading: false,
+          error: cause,
+        }));
       }
     })();
 

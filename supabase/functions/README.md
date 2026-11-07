@@ -1,8 +1,8 @@
 # LazyStudy Edge Functions
 
-Authenticated, server-only Deno endpoints. No frontend files, root npm
-dependencies, or `.env` files are changed. The temporary Gemini credential lives
-only in `_shared/config.ts`; rotate it before publishing the repository.
+Authenticated, server-only Deno endpoints. The Gemini credential is read from
+the **`GEMINI_API_KEY` Supabase Edge secret**, never a source constant or Vite
+variable. Revoke/rotate the old committed credential: it remains in Git history.
 Supabase supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically
 in its Edge runtime.
 
@@ -15,7 +15,7 @@ supabase/functions/
 ├── qa-answer/index.ts
 ├── validate-math/index.ts
 ├── _shared/
-│   ├── config.ts         # server credential, model, resource limits
+│   ├── config.ts         # server-secret lookup, model, resource limits
 │   ├── http.ts           # bearer-token verification, bounded bodies, CORS/errors
 │   ├── db.ts             # ownership, atomic quota reservations, persistence
 │   ├── gemini.ts         # server-only REST client, retries, token accounting
@@ -35,22 +35,25 @@ supabase/functions/
 
 ## Required database setup
 
-1. Apply `supabase/schema.sql` from the parallel schema task.
-2. Apply **`supabase/functions/requirements.sql` afterward**. This adds
-   extraction cache columns, DOCX/PPT material types, usage counters, a private
-   `materials` Storage bucket, and four **service-role-only** RPCs:
+From the repository root, run `npm run sql:bundle` and apply the entire generated
+`.release/lazystudy-0.2.0.sql` file in the Supabase SQL editor as owner. It combines
+`schema.sql`, `profile.sql`, `gamification.sql`, and `community.sql` in one
+transaction. The base schema includes extraction cache columns, DOCX/PPT material
+types, usage counters, a private `materials` Storage bucket, and four
+**service-role-only** RPCs:
    - `reserve_edge_usage`: row-locked, atomic daily reservations.
    - `record_generation_tokens`: actual input/output token accounting.
    - `save_material_extraction`: material/chunks commit together.
    - `save_generated_items`: ownership/source checks and pending-only inserts.
-3. Regenerate Supabase database types after deployment. The parallel
-   `supabase/types.ts` describes the base schema, not these extra columns/RPCs.
+`supabase/types.ts` describes the current frontend/database contracts. Keep it
+aligned if those contracts change.
 
-The support SQL revokes client writes to `generation_usage`, and client writes
-to server-maintained material cache/status fields. **Reapply it whenever the
-base bootstrap is rerun**, because the bootstrap restores broad usage write
-grants. Without these RPCs, endpoints fail closed with `503`; there is no racy
-read-then-write or uncapped fallback.
+The bundled SQL revokes client writes to `generation_usage` and server-maintained
+material cache/status fields. Gamification supplies the global-aware generation
+quota RPC. **Do not reapply legacy `functions/requirements.sql` after it:** the
+legacy function replaces that quota implementation with its older per-user-only
+version. Rerun the complete release bundle instead. Without the required RPCs,
+endpoints fail closed with `503`; there is no uncapped fallback.
 
 Existing material/item columns stay compatible: `chunks.provenance` stores
 section/index/offset details; `items.qa` stores structured flashcard/MCQ/math
@@ -72,14 +75,21 @@ together.
 
 ## Deployment and checks
 
-After linking a Supabase project, deploy each function with the Supabase CLI:
+After linking a Supabase project, set `GEMINI_API_KEY` in Edge Functions > Secrets
+(or import a private Git-ignored secret file), then deploy with the Supabase CLI:
 
 ```sh
+supabase secrets set --env-file supabase/.env.local
 supabase functions deploy generate-items
 supabase functions deploy upload-process
 supabase functions deploy qa-answer
 supabase functions deploy validate-math
 ```
+
+The secret-file command is run from the repository root and is unnecessary if
+the secret was set in the dashboard. A missing or whitespace-only Gemini secret
+returns `503 model_not_configured` before consuming model quota or making a
+network request. Updating the frontend alone does not redeploy Edge Functions.
 
 All POSTs need `Authorization: Bearer <Supabase user access token>`. Every
 handler verifies the token with `auth.getUser`, including when gateway JWT
@@ -100,11 +110,12 @@ using `npx --yes --package deno deno task check` / `... task test` (Deno 2.9.6).
 They also pass on Deno 2.1.4, the older Supabase-compatible runtime. The frozen
 version-4 lockfile preserves compatibility with that runtime. Dependencies use
 explicit versioned `npm:` imports so deployment needs no import-map wiring; the
-newer linter's import-prefix style rule is intentionally excluded. The 23 tests
+newer linter's import-prefix style rule is intentionally excluded. The 24 tests
 do not call Gemini or a live Supabase project. They cover PDF, DOCX, PPT/PPTX,
 readability, redirect blocking, grounding, math, critic gates, and token
-tampering. The support SQL was additionally smoke-tested twice against an
-in-memory PostgreSQL instance with base-schema/auth/storage fixtures.
+tampering, and missing-secret failure without quota consumption. The complete
+release bundle is tested against isolated PostgreSQL fixtures by
+`npm run check:sql`.
 
 ## Request contracts
 

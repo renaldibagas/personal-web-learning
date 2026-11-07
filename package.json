@@ -1,12 +1,16 @@
 {
   "name": "lazystudy",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-reporter=tap tests/gamification.test.mjs",
+    "test:db": "node --test --test-reporter=tap tests/phase6-database.test.mjs",
+    "check:sql": "node scripts/check-sql.mjs",
+    "sql:bundle": "node scripts/build-sql.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

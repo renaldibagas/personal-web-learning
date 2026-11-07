@@ -1,5 +1,6 @@
-// Schema-matched Supabase Database types. Keep in sync with schema.sql and
-// gamification.sql until deployment allows regeneration with the Supabase CLI.
+// Schema-matched Supabase Database types. Keep in sync with schema.sql,
+// profile.sql, gamification.sql, and community.sql until deployment allows
+// regeneration with the Supabase CLI.
 export type Json =
   | string
   | number
@@ -91,6 +92,109 @@ export type AdminFlaggedItem = Tables<'items'> & {
   total_count: number;
 };
 
+// Community notes + public profiles (community.sql).
+
+export type CommunityStatus = 'published' | 'withdrawn' | 'removed';
+export type BorderStyle = 'none' | 'brass' | 'silver' | 'gold' | 'emerald' | 'legend';
+export type BannerKind = 'gradient' | 'image';
+export type BannerGradient =
+  | 'dawn'
+  | 'forest'
+  | 'ocean'
+  | 'dusk'
+  | 'aurora'
+  | 'ember'
+  | 'lilac'
+  | 'mono';
+
+// Row of list_community_notes: shelf entry with a body excerpt and the page
+// total from count(*) over ().
+export type CommunityNoteSummary = {
+  id: string;
+  title: string;
+  subject: MaterialSubject;
+  week_start: string;
+  tags: string[];
+  published_at: string;
+  used_in_generation: number;
+  author_id: string;
+  author_name: string | null;
+  author_avatar: string | null;
+  excerpt: string;
+  total_count: number;
+};
+
+// Row of get_community_note: full body instead of the excerpt.
+export type CommunityNoteFull = {
+  id: string;
+  title: string;
+  subject: MaterialSubject;
+  week_start: string;
+  tags: string[];
+  published_at: string;
+  used_in_generation: number;
+  author_id: string;
+  author_name: string | null;
+  author_avatar: string | null;
+  body: string;
+};
+
+// Row of create/publish_community_note: the fresh registry snapshot plus the
+// server-computed reward, mirroring record_review's ReviewReward.
+export type CommunityPublishResult = {
+  snapshot: Tables<'community_notes'>;
+  xp_awarded: number;
+  new_badges: string[];
+};
+
+// Row of compile_community_notes; awarded covers per-author XP (+30 first use).
+export type CommunityCompileResult = {
+  material_id: string;
+  material_title: string;
+  subject: MaterialSubject;
+  chunk_count: number;
+  awarded: Json;
+};
+
+// Row of get_public_profile_notes.
+export type CommunityProfileNote = {
+  id: string;
+  title: string;
+  subject: MaterialSubject;
+  week_start: string;
+  tags: string[];
+  published_at: string;
+  excerpt: string;
+  total_count: number;
+};
+
+// get_public_profile returns jsonb: either `{ ghosted: true }` alone (missing
+// and ghosted profiles are indistinguishable on purpose) or the full record.
+export type PublicProfile = {
+  ghosted: boolean;
+  id?: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  bio?: string | null;
+  border_style?: BorderStyle;
+  banner_kind?: BannerKind;
+  banner_gradient?: BannerGradient;
+  banner_image_url?: string | null;
+  theme?: ThemeId | null;
+  created_at?: string;
+  xp?: number;
+  level?: number;
+  rank_index?: number;
+  longest_streak?: number;
+  streak_active?: boolean;
+  streak?: number;
+  weekly_xp?: number;
+  total_reviews?: number;
+  subject_mastery?: Partial<Record<MaterialSubject, number>>;
+  badges?: string[];
+  published_note_count?: number;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -107,9 +211,15 @@ export type Database = {
           daily_cap: number;
           display_name: string | null;
           avatar_url: string | null;
+          learner_code: string | null;
           theme: ThemeId | null;
           dark_mode: boolean;
           theme_selected_at: string | null;
+          bio: string | null;
+          border_style: BorderStyle;
+          banner_kind: BannerKind;
+          banner_gradient: BannerGradient;
+          banner_image_url: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -125,9 +235,15 @@ export type Database = {
           daily_cap?: number;
           display_name?: string | null;
           avatar_url?: string | null;
+          learner_code?: string | null;
           theme?: ThemeId | null;
           dark_mode?: boolean;
           theme_selected_at?: string | null;
+          bio?: string | null;
+          border_style?: BorderStyle;
+          banner_kind?: BannerKind;
+          banner_gradient?: BannerGradient;
+          banner_image_url?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -143,9 +259,15 @@ export type Database = {
           daily_cap?: number;
           display_name?: string | null;
           avatar_url?: string | null;
+          learner_code?: string | null;
           theme?: ThemeId | null;
           dark_mode?: boolean;
           theme_selected_at?: string | null;
+          bio?: string | null;
+          border_style?: BorderStyle;
+          banner_kind?: BannerKind;
+          banner_gradient?: BannerGradient;
+          banner_image_url?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -720,6 +842,61 @@ export type Database = {
           },
         ];
       };
+      community_notes: {
+        Row: {
+          id: string;
+          note_id: string;
+          author_id: string;
+          title: string;
+          body: string;
+          subject: MaterialSubject;
+          week_start: string;
+          tags: string[];
+          status: CommunityStatus;
+          used_in_generation: number;
+          published_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          note_id: string;
+          author_id: string;
+          title: string;
+          body: string;
+          subject?: MaterialSubject;
+          week_start?: string;
+          tags?: string[];
+          status?: CommunityStatus;
+          used_in_generation?: number;
+          published_at?: string;
+          updated_at?: string;
+        };
+        // All writes go through SECURITY DEFINER RPCs; direct table updates are
+        // revoked for clients and exist here only for type completeness.
+        Update: {
+          id?: string;
+          note_id?: string;
+          author_id?: string;
+          title?: string;
+          body?: string;
+          subject?: MaterialSubject;
+          week_start?: string;
+          tags?: string[];
+          status?: CommunityStatus;
+          used_in_generation?: number;
+          published_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'community_notes_note_id_fkey';
+            columns: ['note_id'];
+            isOneToOne: true;
+            referencedRelation: 'notes';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
     };
     Views: {
       leaderboard: {
@@ -742,7 +919,9 @@ export type Database = {
           cards_reviewed: number;
           reviews: number;
           ghost_mode: boolean;
+          /** The learner code (8-char hex from the account id), never a real name. */
           display_name: string | null;
+          /** Always null: the board never exposes avatar URLs. */
           avatar_url: string | null;
         };
         Relationships: [];
@@ -820,6 +999,79 @@ export type Database = {
         };
         Returns: Json;
       };
+      // --- Community notes + public profiles (community.sql) ---------------
+      create_community_note: {
+        Args: {
+          p_title: string;
+          p_content: string;
+          p_subject: MaterialSubject;
+          p_week_start?: string;
+          p_tags?: string[];
+        };
+        Returns: CommunityPublishResult[];
+      };
+      publish_community_note: {
+        Args: {
+          p_note_id: string;
+          p_subject: MaterialSubject;
+          p_week_start?: string;
+          p_tags?: string[];
+        };
+        Returns: CommunityPublishResult[];
+      };
+      unpublish_community_note: {
+        Args: { p_note_id: string };
+        Returns: { published: boolean }[];
+      };
+      admin_hide_community_note: {
+        Args: { p_note_id: string };
+        Returns: { hidden: boolean }[];
+      };
+      list_community_notes: {
+        Args: {
+          p_offset?: number;
+          p_limit?: number;
+          p_subject?: MaterialSubject | 'all';
+          p_week_start?: string;
+        };
+        Returns: CommunityNoteSummary[];
+      };
+      list_community_weeks: {
+        Args: Record<string, never>;
+        Returns: { week_start: string; note_count: number }[];
+      };
+      get_community_note: {
+        Args: { p_id: string };
+        Returns: CommunityNoteFull[];
+      };
+      compile_community_notes: {
+        Args: { p_note_ids: string[]; p_title?: string };
+        Returns: CommunityCompileResult[];
+      };
+      get_public_profile: {
+        Args: { p_user_id: string };
+        Returns: PublicProfile;
+      };
+      get_public_profile_notes: {
+        Args: { p_user_id: string; p_offset?: number; p_limit?: number };
+        Returns: CommunityProfileNote[];
+      };
+      update_profile_appearance: {
+        Args: {
+          p_border_style: BorderStyle | null;
+          p_banner_kind: BannerKind | null;
+          p_banner_gradient: BannerGradient | null;
+          p_banner_image_url: string | null;
+          p_bio: string | null;
+        };
+        Returns: {
+          bio: string | null;
+          border_style: BorderStyle;
+          banner_kind: BannerKind;
+          banner_gradient: BannerGradient;
+          banner_image_url: string | null;
+        }[];
+      };
     };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
@@ -841,3 +1093,4 @@ export type TablesUpdate<Name extends keyof PublicSchema['Tables']> =
   PublicSchema['Tables'][Name]['Update'];
 
 export type Profile = Tables<'profiles'>;
+export type CommunityNote = Tables<'community_notes'>;

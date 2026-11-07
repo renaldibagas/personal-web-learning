@@ -16,7 +16,7 @@
   },
   "tasks": {
     "check": "deno check generate-items/index.ts upload-process/index.ts qa-answer/index.ts validate-math/index.ts",
-    "test": "deno test _shared/pipeline_test.ts",
+    "test": "deno test --allow-env=GEMINI_API_KEY _shared/pipeline_test.ts",
     "fmt": "deno fmt",
     "lint": "deno lint"
   }

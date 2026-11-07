@@ -18,6 +18,7 @@ create table if not exists public.profiles (
   daily_cap integer not null default 45 check (daily_cap >= 0),
   display_name text,
   avatar_url text,
+  learner_code text unique,
   theme text check (theme is null or theme in ('kertas', 'malam', 'sinyal', 'taman', 'sorak', 'kopi')),
   dark_mode boolean not null default false,
   -- Null means this account has not seen the theme chooser yet.
@@ -31,6 +32,9 @@ create table if not exists public.profiles (
 -- accounts that already existed before this migration are treated as onboarded.
 alter table public.profiles add column if not exists display_name text;
 alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists learner_code text;
+alter table public.profiles drop constraint if exists profiles_learner_code_unique;
+alter table public.profiles add constraint profiles_learner_code_unique unique (learner_code);
 alter table public.profiles add column if not exists theme text;
 alter table public.profiles add column if not exists dark_mode boolean not null default false;
 
@@ -61,6 +65,14 @@ set display_name = left(
 from auth.users u
 where p.id = u.id
   and (p.display_name is null or btrim(p.display_name) = '');
+
+-- Stable public learner code for the weekly board. Deterministic from the
+-- account id, so reruns never churn an identity the person already shared.
+alter table public.profiles drop constraint if exists profiles_learner_code_unique;
+alter table public.profiles add constraint profiles_learner_code_unique unique (learner_code);
+update public.profiles
+set learner_code = upper(substr(encode(sha256(convert_to(id::text, 'utf8')), 'hex'), 1, 8))
+where learner_code is null;
 
 alter table public.profiles drop constraint if exists profiles_theme_check;
 alter table public.profiles add constraint profiles_theme_check
@@ -281,7 +293,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, lang, display_name)
+  insert into public.profiles (id, lang, display_name, learner_code)
   values (
     new.id,
     case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'id' end,
@@ -292,7 +304,9 @@ begin
         nullif(split_part(coalesce(new.email, ''), '@', 1), '')
       ),
       60
-    )
+    ),
+    -- Seed-stable public identity for the weekly board (never the real name).
+    upper(substr(encode(sha256(convert_to(new.id::text, 'utf8')), 'hex'), 1, 8))
   )
   on conflict (id) do nothing;
   return new;
@@ -561,7 +575,9 @@ revoke update (display_name, avatar_url, theme, dark_mode, theme_selected_at)
   on public.profiles from public, anon, authenticated;
 grant update (lang, ghost_mode, display_name, avatar_url, theme, dark_mode, theme_selected_at)
   on public.profiles to authenticated;
-grant select on table public.leaderboard to anon, authenticated;
+-- Legacy view is unused by the client; its role column would disclose
+-- elevated accounts. Keep owner/service access only.
+revoke all on table public.leaderboard from anon, authenticated, public;
 grant select on table public.materials, public.items to anon;
 grant select on table public.chunks to authenticated;
 grant select, delete on table public.materials to authenticated;
