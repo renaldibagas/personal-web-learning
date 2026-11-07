@@ -390,7 +390,7 @@ export default function NoteEditor({
                 }}
               />
               <p className="form-hint">
-                {t('Seret berkas ke sini, tempel tangkapan layar, atau pilih berkas. Maksimal 15 MiB per berkas, 8 lampiran per catatan.', 'Drag files here, paste screenshots, or choose files. Max 15 MiB per file, 8 attachments per note.')}
+                {t('Seret berkas ke sini, tempel tangkapan layar, atau pilih berkas. Maksimal 15 MiB per berkas, 25 lampiran per catatan.', 'Drag files here, paste screenshots, or choose files. Max 15 MiB per file, 25 attachments per note.')}
               </p>
             </div>
           </div>
@@ -438,8 +438,8 @@ export default function NoteEditor({
             ))}
           </div>
 
-          {!withinCount && <DataNotice error>{t('Maksimal 8 lampiran per catatan.', 'Maximum 8 attachments per note.')}</DataNotice>}
-          {!withinTotal && <DataNotice error>{t('Total lampiran melebihi 50 MiB.', 'Total attachments exceed 50 MiB.')}</DataNotice>}
+          {!withinCount && <DataNotice error>{t('Maksimal 25 lampiran per catatan.', 'Maximum 25 attachments per note.')}</DataNotice>}
+          {!withinTotal && <DataNotice error>{t('Total lampiran melebihi 100 MiB.', 'Total attachments exceed 100 MiB.')}</DataNotice>}
         </fieldset>
 
         <div className="dialog-actions">

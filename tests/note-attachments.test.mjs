@@ -11,8 +11,8 @@ import {
 
 await test('note file validation: accepted formats', () => {
   assert.equal(MAX_NOTE_FILE_BYTES, 15 * 1024 * 1024);
-  assert.equal(MAX_NOTE_ATTACHMENTS, 8);
-  assert.equal(MAX_NOTE_ATTACHMENT_TOTAL_BYTES, 50 * 1024 * 1024);
+  assert.equal(MAX_NOTE_ATTACHMENTS, 25);
+  assert.equal(MAX_NOTE_ATTACHMENT_TOTAL_BYTES, 100 * 1024 * 1024);
 
   for (const [name, mime] of [
     ['a.png', 'image/png'],

@@ -12,8 +12,8 @@ export const NOTE_ACCEPTED_FILES =
   '.pdf,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.heic,.heif';
 
 export const MAX_NOTE_FILE_BYTES = 15 * 1024 * 1024;
-export const MAX_NOTE_ATTACHMENTS = 8;
-export const MAX_NOTE_ATTACHMENT_TOTAL_BYTES = 50 * 1024 * 1024;
+export const MAX_NOTE_ATTACHMENTS = 25;
+export const MAX_NOTE_ATTACHMENT_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export type NoteFileInfo = {
   extension: string;

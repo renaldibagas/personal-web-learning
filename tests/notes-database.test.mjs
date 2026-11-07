@@ -96,19 +96,26 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       );
     });
 
-    await t.test('save_note enforces attachment count (max 8) and total size (max 50 MiB)', async () => {
+    await t.test('save_note enforces attachment count (max 25) and total size (max 100 MiB)', async () => {
       await actor();
       const base = randomUUID();
-      const many = Array.from({ length: 9 }, (_, i) => ({
-        storage_path: `${people.learner}/${base}/${i}.png`,
-        filename: `${i}.png`, mime_type: 'image/png', byte_size: 100,
+      // Insert 26 storage objects (over the 25-per-note limit).
+      const manyPaths = Array.from({ length: 26 }, (_, i) => `${people.learner}/${base}/${i}.png`);
+      for (const p of manyPaths) {
+        await db.query("insert into storage.objects (id, bucket_id, name) values (gen_random_uuid(), 'note-attachments', $1)", [p]);
+      }
+      const many = manyPaths.map((path, i) => ({
+        storage_path: path, filename: `${i}.png`, mime_type: 'image/png', byte_size: 100,
       }));
       await assert.rejects(
         db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, JSON.stringify(many)]),
         (error) => error.code === '22023',
       );
 
-      const oneHuge = [{ storage_path: `${people.learner}/${base}/h.png`, filename: 'h.png', mime_type: 'image/png', byte_size: 16 * 1024 * 1024 }];
+      // One 16 MiB file still exceeds the per-file 15 MiB cap.
+      const hugePath = `${people.learner}/${base}/h.png`;
+      await db.query("insert into storage.objects (id, bucket_id, name) values (gen_random_uuid(), 'note-attachments', $1)", [hugePath]);
+      const oneHuge = [{ storage_path: hugePath, filename: 'h.png', mime_type: 'image/png', byte_size: 16 * 1024 * 1024 }];
       await assert.rejects(
         db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, JSON.stringify(oneHuge)]),
         (error) => error.code === '22023',

@@ -179,7 +179,7 @@ begin
   end if;
 
   v_attachment_count := coalesce(jsonb_array_length(p_attachments), 0);
-  if v_attachment_count > 8 then
+  if v_attachment_count > 25 then
     raise exception 'too_many_attachments' using errcode = '22023';
   end if;
 
@@ -219,7 +219,7 @@ begin
     end;
   end loop;
 
-  if v_total_size > 50 * 1024 * 1024 then
+  if v_total_size > 100 * 1024 * 1024 then
     raise exception 'attachments_total_too_large' using errcode = '22023';
   end if;
   if char_length(coalesce(p_content, '')) = 0 and v_attachment_count = 0 then
