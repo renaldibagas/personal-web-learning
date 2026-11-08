@@ -449,7 +449,7 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
       {askSelection && note && askSelection.noteId === note.id && <NoteAssistant key={`${userId}/${askSelection.noteId}/${askSelection.sectionId ?? 'intro'}`}
         selection={askSelection} userId={userId} insights={insights} onClose={() => setAskSelection(null)} notify={notify}
         onSaved={(insight) => setState((previous) => previous.userId === userId ? { ...previous, insights: [insight, ...previous.insights] } : previous)} />}
-      <Dialog
+      {editorOpen && <Dialog
         title={editorMode === 'create' ? t('Buat catatan baru', 'Create new note') : t('Ubah catatan', 'Edit note')}
         eyebrow={t('CATATAN DAN LAMPIRAN', 'NOTES AND ATTACHMENTS')}
         onClose={() => {
@@ -476,7 +476,7 @@ export default function Notes({ direction, cheerful = false, notify, onStartStud
           }}
           busy={savingNote}
         />
-      </Dialog>
+      </Dialog>}
     </>}
   </div>;
 }

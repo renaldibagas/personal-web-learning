@@ -67,8 +67,8 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       const storagePath = await storeObject();
       const noteId = randomUUID();
       const { rows } = await db.query(
-        `select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb) as result`,
-        [noteId, 'Catatan saya', 'Ini isi catatan.', 'math', false,
+        `select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb) as result`,
+        [noteId, 'Catatan saya', 'Ini isi catatan.', 'math', false, null, null,
           JSON.stringify([{ storage_path: storagePath, filename: 'cuplikan.png', mime_type: 'image/png', byte_size: 1234 }])],
       );
       assert.ok(rows[0].result);
@@ -91,7 +91,7 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       await actor();
       const noteId = randomUUID();
       await assert.rejects(
-        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [noteId, 'Kosong', '', 'math', false, '[]']),
+        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`, [noteId, 'Kosong', '', 'math', false, null, null, '[]']),
         (error) => error.code === '22023',
       );
     });
@@ -108,7 +108,7 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
         storage_path: path, filename: `${i}.png`, mime_type: 'image/png', byte_size: 100,
       }));
       await assert.rejects(
-        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, JSON.stringify(many)]),
+        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, null, null, JSON.stringify(many)]),
         (error) => error.code === '22023',
       );
 
@@ -117,7 +117,7 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       await db.query("insert into storage.objects (id, bucket_id, name) values (gen_random_uuid(), 'note-attachments', $1)", [hugePath]);
       const oneHuge = [{ storage_path: hugePath, filename: 'h.png', mime_type: 'image/png', byte_size: 16 * 1024 * 1024 }];
       await assert.rejects(
-        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, JSON.stringify(oneHuge)]),
+        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, null, null, JSON.stringify(oneHuge)]),
         (error) => error.code === '22023',
       );
     });
@@ -125,7 +125,7 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
     await t.test('save_note rejects attachments whose Storage object does not exist', async () => {
       await actor();
       await assert.rejects(
-        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`, [randomUUID(), 'Judul', '', 'math', false,
+        db.query(`select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`, [randomUUID(), 'Judul', '', 'math', false, null, null,
           JSON.stringify([{ storage_path: `${people.learner}/${randomUUID()}/missing.png`, filename: 'missing.png', mime_type: 'image/png', byte_size: 10 }])]),
         (error) => error.code === '42501',
       );
@@ -142,14 +142,14 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       const storagePath = await storeObject();
       const noteId = randomUUID();
       await db.query(
-        `select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`,
-        [noteId, 'Hanya gambar', '', 'other', false,
+        `select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [noteId, 'Hanya gambar', '', 'other', false, null, null,
           JSON.stringify([{ storage_path: storagePath, filename: 'cuplikan.png', mime_type: 'image/png', byte_size: 1234 }])],
       );
 
       const { rows } = await db.query(
-        `select * from public.publish_community_note($1::uuid, $2, $3, $4)`,
-        [noteId, 'other', null, null],
+        `select * from public.publish_community_note($1::uuid, $2, $3, $4, $5::text[])`,
+        [noteId, 'other', null, null, '{}'],
       );
       // PGlite may not materialize set-returning function rows; verify via the table.
       const published = await db.query("select id, body, has_text from public.community_notes where note_id = $1", [noteId]);
@@ -168,18 +168,18 @@ await test('notes.sql: private attachments, save_note, RLS, publishing, and comp
       const fileStoragePath = await storeObject(people.admin);
       const fileOnlyId = randomUUID();
       await db.query(
-        `select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`,
-        [fileOnlyId, 'Hanya gambar', '', 'other', false,
+        `select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [fileOnlyId, 'Hanya gambar', '', 'other', false, null, null,
           JSON.stringify([{ storage_path: fileStoragePath, filename: 'x.png', mime_type: 'image/png', byte_size: 10 }])],
       );
-      await db.query(`select * from public.publish_community_note($1::uuid, $2, $3, $4)`, [fileOnlyId, 'other', null, null]);
+      await db.query(`select * from public.publish_community_note($1::uuid, $2, $3, $4, $5::text[])`, [fileOnlyId, 'other', null, null, '{}']);
       // A text-only published note for subject consistency.
       const textNoteId = randomUUID();
       await db.query(
-        `select public.save_note($1::uuid, $2, $3, $4, $5, $6::jsonb)`,
-        [textNoteId, 'Catatan teks', 'Ini adalah isi teks asli untuk kompilasi.', 'other', false, '[]'],
+        `select public.save_note($1::uuid, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [textNoteId, 'Catatan teks', 'Ini adalah isi teks asli untuk kompilasi.', 'other', false, null, null, '[]'],
       );
-      await db.query(`select * from public.publish_community_note($1::uuid, $2, $3, $4)`, [textNoteId, 'other', null, null]);
+      await db.query(`select * from public.publish_community_note($1::uuid, $2, $3, $4, $5::text[])`, [textNoteId, 'other', null, null, '{}']);
 
       await assert.rejects(
         db.query(`select * from public.compile_community_notes($1::uuid[], $2)`, [[fileOnlyId, textNoteId], 'Seleksi uji']),

@@ -34,8 +34,9 @@ const communityText = {
   filter: copy('Filter catatan berdasarkan mata kuliah', 'Filter notes by subject'),
   week: copy('Pekan belajar', 'Study week'),
   allWeeks: copy('Semua pekan', 'All weeks'),
-  weekHelp: copy('Pilih tanggal Senin. Jika dikosongkan, catatan masuk ke pekan ini (UTC).',
-    'Choose a Monday. Leave this blank to use the current week (UTC).'),
+  semester: copy('Semester', 'Semester'),
+  weekHelp: copy('Pilih Minggu 1–16 dan Semester. Jika dikosongkan, catatan masuk ke pekan dan semester ini (UTC).',
+    'Choose Week 1–16 and Semester. Leave blank to use the current week and semester (UTC).'),
   loading: copy('Memuat catatan bersama…', 'Loading shared notes…'),
   weeksError: copy('Daftar pekan belum dapat dimuat. Kamu masih bisa menjelajahi semua pekan.',
     'The week list could not be loaded. You can still browse all weeks.'),
@@ -84,8 +85,7 @@ const communityText = {
   titleError: copy('Gunakan judul sepanjang 1–120 karakter.', 'Use a title of 1–120 characters.'),
   contentError: copy('Isi catatan perlu memuat 1–20.000 karakter.', 'Note content must contain 1–20,000 characters.'),
   subjectError: copy('Pilih mata kuliah yang tersedia.', 'Choose an available subject.'),
-  weekError: copy('Gunakan tanggal Senin mulai 1 Januari 2024, paling jauh 366 hari setelah Senin pekan ini (UTC).',
-    'Use a Monday from 1 January 2024, no later than 366 days after the current Monday (UTC).'),
+  weekError: copy('Pilih Minggu 1–16 dan Semester 1, 2, atau 3.', 'Choose Week 1–16 and Semester 1, 2, or 3.'),
   tagsError: copy('Periksa tag: maksimal 8 tag unik, 24 karakter per tag, dan total 192 karakter.',
     'Check your tags: at most 8 unique tags, 24 characters per tag, and 192 characters in total.'),
   selectionError: copy('Pilih 1–12 catatan yang masih tersedia.', 'Select 1–12 notes that are still available.'),
@@ -111,6 +111,8 @@ function communityError(cause: unknown): Localized {
     case 'empty_note': return communityText.contentError;
     case 'invalid_subject': return communityText.subjectError;
     case 'invalid_week_start': return communityText.weekError;
+    case 'invalid_week_number': return communityText.weekError;
+    case 'invalid_semester': return communityText.weekError;
     case 'invalid_tags': return communityText.tagsError;
     case 'invalid_selection': return communityText.selectionError;
     case 'mixed_selection_subjects': return communityText.mixedError;
@@ -121,10 +123,13 @@ function communityError(cause: unknown): Localized {
   }
 }
 
-function communityWeekLabel(value: string, language: 'id' | 'en'): string {
-  return new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-GB', {
-    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
-  }).format(new Date(`${value}T00:00:00Z`));
+function communityWeekLabel(weekNumber: number | null, semester: string | null, language: 'id' | 'en'): string {
+  const weekPart = weekNumber != null
+    ? (language === 'id' ? `Minggu ${weekNumber}` : `Week ${weekNumber}`)
+    : '';
+  const semesterPart = semester != null ? semester : '';
+  if (weekPart && semesterPart) return `${weekPart} · ${semesterPart}`;
+  return weekPart || semesterPart || (language === 'id' ? 'Pekan' : 'Week');
 }
 
 function characterCount(value: string): number {
@@ -202,11 +207,12 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
   const userId = user?.id ?? null;
   const canCompile = profile?.role === 'admin' || profile?.role === 'generator';
   const [subject, setSubject] = useState<MaterialSubject | 'all'>('all');
-  const [week, setWeek] = useState('');
+  const [weekNumber, setWeekNumber] = useState<number | null>(null);
+  const [semester, setSemester] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [shelf, setShelf] = useState<CommunityShelfState>({ scope: '', page: 0, rows: [], total: 0, loading: true, error: null });
-  const [weeks, setWeeks] = useState<{ week_start: string; note_count: number }[]>([]);
+  const [weeks, setWeeks] = useState<{ week_number: number; semester: string; note_count: number }[]>([]);
   const [weeksLoading, setWeeksLoading] = useState(true);
   const [weeksError, setWeeksError] = useState(false);
   const [selected, setSelected] = useState<CommunityNoteSummary[]>([]);
@@ -218,7 +224,7 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
   const [actionError, setActionError] = useState<Localized | null>(null);
   const [notice, setNotice] = useState<Localized | null>(null);
   const mutation = useRef<AbortController | null>(null);
-  const scope = `${userId ?? 'public'}/${subject}/${week}`;
+  const scope = `${userId ?? 'public'}/${subject}/${weekNumber ?? ''}/${semester ?? ''}`;
   const currentShelf = shelf.scope === scope && shelf.page === page ? shelf : null;
   const rows = currentShelf?.rows ?? [];
   const loading = !currentShelf || currentShelf.loading;
@@ -261,7 +267,8 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
       try {
         const { data, error } = await supabase.rpc('list_community_notes', {
           p_offset: page * COMMUNITY_PAGE_SIZE, p_limit: COMMUNITY_PAGE_SIZE, p_subject: subject,
-          ...(week ? { p_week_start: week } : {}),
+          ...(weekNumber ? { p_week_number: weekNumber } : {}),
+          ...(semester ? { p_semester: semester } : {}),
         }).abortSignal(controller.signal);
         if (error) throw error;
         if (controller.signal.aborted) return;
@@ -272,15 +279,18 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
       } catch (cause: unknown) {
         if (!controller.signal.aborted) setShelf((previous) => previous.scope === scope && previous.page === page
           ? { ...previous, loading: false, error: communityError(cause) } : previous);
+      } finally {
+        if (!controller.signal.aborted) setWeeksLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [scope, subject, week, page, userId, reload, revision]);
+  }, [scope, subject, weekNumber, semester, page, userId, reload, revision]);
 
-  const changeFilter = (nextSubject: MaterialSubject | 'all', nextWeek: string) => {
-    if (nextSubject === subject && nextWeek === week) return;
+  const changeFilter = (nextSubject: MaterialSubject | 'all', nextWeekNumber: number | null, nextSemester: string | null) => {
+    if (nextSubject === subject && nextWeekNumber === weekNumber && nextSemester === semester) return;
     setSubject(nextSubject);
-    setWeek(nextWeek);
+    setWeekNumber(nextWeekNumber);
+    setSemester(nextSemester);
     setPage(0);
     setSelected([]);
     setActionError(null);
@@ -348,19 +358,28 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
     <div className="community-shelf-toolbar">
       <div className="subject-filters" role="group" aria-label={local(communityText.filter)}>
         <button type="button" aria-pressed={subject === 'all'} className={subject === 'all' ? 'active' : ''}
-          onClick={() => changeFilter('all', week)}>{local(communityText.all)}</button>
+          onClick={() => changeFilter('all', null, null)}>{local(communityText.all)}</button>
         {gamificationSubjects.map((value) => <button type="button" key={value} aria-pressed={subject === value}
-          className={subject === value ? 'active' : ''} onClick={() => changeFilter(value, week)}>{local(subjectName(value))}</button>)}
+          className={subject === value ? 'active' : ''} onClick={() => changeFilter(value, null, null)}>{local(subjectName(value))}</button>)}
       </div>
-      <label className="community-field community-week-filter"><span>{local(communityText.week)}</span>
-        <select value={week} disabled={weeksLoading} onChange={(event) => changeFilter(subject, event.target.value)}>
+      <div className="community-field community-week-filter"><span>{local(communityText.week)}</span>
+        <select value={weekNumber ?? ''} disabled={weeksLoading}
+          onChange={(event) => { const n = event.target.value ? Number(event.target.value) : null; setWeekNumber(n); changeFilter(subject, n, semester); }}>
           <option value="">{local(communityText.allWeeks)}</option>
-          {week && !weeks.some((entry) => entry.week_start === week) && <option value={week}>{communityWeekLabel(week, language)}</option>}
-          {weeks.map((entry) => <option key={entry.week_start} value={entry.week_start}>
-            {communityWeekLabel(entry.week_start, language)} · {number(entry.note_count)} {t('catatan', 'notes')}
-          </option>)}
+          {Array.from({ length: 16 }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={String(n)}>{communityWeekLabel(n, null, language)}</option>
+          ))}
         </select>
-      </label>
+      </div>
+      <div className="community-field community-semester-filter"><span>{local(communityText.semester)}</span>
+        <select value={semester ?? ''} disabled={weeksLoading}
+          onChange={(event) => { setSemester(event.target.value || null); changeFilter(subject, weekNumber, event.target.value || null); }}>
+          <option value="">{local(communityText.allWeeks)}</option>
+          {['Semester 1', 'Semester 2', 'Semester 3'].map((s) => (
+            <option key={s} value={s}>{communityWeekLabel(null, s, language)}</option>
+          ))}
+        </select>
+      </div>
     </div>
     {weeksError && <DataNotice error>{local(communityText.weeksError)}{' '}
       <Button type="button" onClick={refreshShelf}>{local(communityText.retry)}</Button></DataNotice>}
@@ -392,7 +411,7 @@ function CommunityNotes({ reload, notify, onOpenPublicProfile }: { reload: numbe
           <p className="community-excerpt">{note.excerpt}</p>
           <CommunityByline note={note} onOpenAuthor={onOpenPublicProfile} />
           <div className="community-card-week"><Icon name="clock" size={14} />
-            <span>{local(communityText.week)} · <time dateTime={note.week_start}>{communityWeekLabel(note.week_start, language)}</time></span></div>
+            <span>{local(communityText.week)} · {communityWeekLabel(note.week_number, note.semester, language)}</span></div>
           <div className="community-card-actions">
             <Button type="button" variant="ghost" onClick={() => setViewer(note)}>{local(communityText.read)}<Icon name="arrow" size={14} /></Button>
             <div>{note.author_id === userId && <Button type="button" variant="ghost" disabled={busy || loading} onClick={() => {
@@ -522,7 +541,7 @@ function CommunityViewer({ note, onClose, onOpenProfile }: { note: CommunityNote
   return <Dialog title={entry.title} eyebrow={local(communityText.shelf)} onClose={onClose}>
     <div className="community-viewer">
       <div className="community-viewer-meta"><span className="community-subject">{local(subjectName(entry.subject))}</span>
-        <span>{local(communityText.week)} · <time dateTime={entry.week_start}>{communityWeekLabel(entry.week_start, language)}</time></span></div>
+        <span>{local(communityText.week)} · {communityWeekLabel(entry.week_number, entry.semester, language)}</span></div>
       <CommunityByline note={entry} onOpenAuthor={onOpenProfile} /><CommunityTags tags={entry.tags} />
       {loading && <DataNotice>{local(communityText.loading)}</DataNotice>}
       {error && <DataNotice error>{local(error)}{' '}<Button type="button" onClick={() => setRevision((value) => value + 1)}>{local(communityText.retry)}</Button></DataNotice>}
@@ -550,15 +569,14 @@ function CommunityComposer({ onClose, onPublished }: {
   onClose: () => void;
   onPublished: (result: CommunityPublishResult) => void;
 }) {
-  const { local, number } = useI18n();
+  const { local, number, language } = useI18n();
   const { user } = useAuth();
-  const [week, setWeek] = useState(utcWeekStart(utcDate()));
+  const [weekNumber, setWeekNumber] = useState<number | null>(null);
+  const [semester, setSemester] = useState<string | null>(null);
   const [tags, setTags] = useState('');
   const [errors, setErrors] = useState<{ week?: Localized; tags?: Localized; subject?: Localized }>({});
   const [failure, setFailure] = useState<Localized | null>(null);
   const [saving, setSaving] = useState(false);
-  const latestWeek = new Date(`${utcWeekStart(utcDate())}T00:00:00Z`);
-  latestWeek.setUTCDate(latestWeek.getUTCDate() + 366);
 
   const handlePublish = async (draft: NoteEditorSaveDraft) => {
     if (!user) { setFailure(communityText.signIn); return; }
@@ -571,12 +589,11 @@ function CommunityComposer({ onClose, onPublished }: {
     if (!gamificationSubjects.includes(draft.subject)) {
       setErrors({ subject: communityText.subjectError }); return;
     }
-    if (week) {
-      const date = new Date(`${week}T00:00:00Z`);
-      if (!Number.isFinite(date.getTime()) || utcDate(date) !== week || date.getUTCDay() !== 1
-        || week < '2024-01-01' || date > latestWeek) {
-        setErrors({ week: communityText.weekError }); return;
-      }
+    if (weekNumber != null && (weekNumber < 1 || weekNumber > 16)) {
+      setErrors({ week: communityText.weekError }); return;
+    }
+    if (semester != null && !['Semester 1', 'Semester 2', 'Semester 3'].includes(semester)) {
+      setErrors({ week: communityText.weekError }); return;
     }
     const tagList = Array.from(new Set(tags.split(',').map((tag) => tag.trim()).filter(Boolean)));
     if (tagList.length > 8 || tagList.some((tag) => characterCount(tag) > 24)
@@ -609,7 +626,8 @@ function CommunityComposer({ onClose, onPublished }: {
       const { data, error } = await supabase.rpc('publish_community_note', {
         p_note_id: noteId,
         p_subject: draft.subject,
-        ...(week ? { p_week_start: week } : {}),
+        ...(weekNumber ? { p_week_number: weekNumber } : {}),
+        ...(semester ? { p_semester: semester } : {}),
         p_tags: tagList,
       }).single<CommunityPublishResult>();
       if (error || !data) throw error ?? new Error('note_not_available');
@@ -617,7 +635,7 @@ function CommunityComposer({ onClose, onPublished }: {
     } catch (cause: unknown) {
       setSaving(false);
       const fields: Record<string, 'week' | 'tags' | 'subject'> = {
-        invalid_subject: 'subject', invalid_week_start: 'week', invalid_tags: 'tags',
+        invalid_subject: 'subject', invalid_week_number: 'week', invalid_semester: 'week', invalid_tags: 'tags',
       };
       const field = fields[communityErrorCode(cause)];
       if (field) { setErrors({ [field]: communityError(cause) }); }
@@ -639,10 +657,24 @@ function CommunityComposer({ onClose, onPublished }: {
     />
     <div className="community-form-row">
       <label className="community-field" htmlFor="community-draft-week"><span>{local(communityText.week)}</span>
-        <input id="community-draft-week" type="date" min="2024-01-01" max={utcDate(latestWeek)} step={7} value={week}
+        <select id="community-draft-week" value={weekNumber ?? ''}
           aria-invalid={Boolean(errors.week)} aria-describedby={`community-week-help${errors.week ? ' community-draft-week-error' : ''}`}
-          onChange={(event) => { setWeek(event.target.value); setErrors((previous) => ({ ...previous, week: undefined })); }} />
+          onChange={(event) => { const n = event.target.value ? Number(event.target.value) : null; setWeekNumber(n); setErrors((previous) => ({ ...previous, week: undefined })); }}>
+          <option value="">{local(communityText.allWeeks)}</option>
+          {Array.from({ length: 16 }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={String(n)}>{communityWeekLabel(n, null, language)}</option>
+          ))}
+        </select>
         {errors.week && <span id="community-draft-week-error" className="community-field-error" role="alert">{local(errors.week)}</span>}
+      </label>
+      <label className="community-field" htmlFor="community-draft-semester"><span>{local(communityText.semester)}</span>
+        <select id="community-draft-semester" value={semester ?? ''}
+          onChange={(event) => { setSemester(event.target.value || null); setErrors((previous) => ({ ...previous, week: undefined })); }}>
+          <option value="">{local(communityText.allWeeks)}</option>
+          {['Semester 1', 'Semester 2', 'Semester 3'].map((s) => (
+            <option key={s} value={s}>{communityWeekLabel(null, s, language)}</option>
+          ))}
+        </select>
       </label>
     </div>
     <p id="community-week-help" className="community-help">{local(communityText.weekHelp)}</p>

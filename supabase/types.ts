@@ -114,6 +114,8 @@ export type CommunityNoteSummary = {
   title: string;
   subject: MaterialSubject;
   week_start: string;
+  week_number: number | null;
+  semester: string | null;
   tags: string[];
   published_at: string;
   used_in_generation: number;
@@ -130,6 +132,8 @@ export type CommunityNoteFull = {
   title: string;
   subject: MaterialSubject;
   week_start: string;
+  week_number: number | null;
+  semester: string | null;
   tags: string[];
   published_at: string;
   used_in_generation: number;
@@ -940,6 +944,8 @@ export type Database = {
           body: string;
           subject: MaterialSubject;
           week_start: string;
+          week_number: number | null;
+          semester: string | null;
           tags: string[];
           status: CommunityStatus;
           used_in_generation: number;
@@ -955,6 +961,8 @@ export type Database = {
           body: string;
           subject?: MaterialSubject;
           week_start?: string;
+          week_number?: number;
+          semester?: string;
           tags?: string[];
           status?: CommunityStatus;
           used_in_generation?: number;
@@ -972,11 +980,14 @@ export type Database = {
           body?: string;
           subject?: MaterialSubject;
           week_start?: string;
+          week_number?: number;
+          semester?: string;
           tags?: string[];
           status?: CommunityStatus;
           used_in_generation?: number;
           published_at?: string;
           updated_at?: string;
+          has_text?: boolean;
         };
         Relationships: [
           {
@@ -1096,7 +1107,8 @@ export type Database = {
           p_title: string;
           p_content: string;
           p_subject: MaterialSubject;
-          p_week_start?: string;
+          p_week_number?: number;
+          p_semester?: string;
           p_tags?: string[];
         };
         Returns: CommunityPublishResult[];
@@ -1105,7 +1117,8 @@ export type Database = {
         Args: {
           p_note_id: string;
           p_subject: MaterialSubject;
-          p_week_start?: string;
+          p_week_number?: number;
+          p_semester?: string;
           p_tags?: string[];
         };
         Returns: CommunityPublishResult[];
@@ -1123,13 +1136,14 @@ export type Database = {
           p_offset?: number;
           p_limit?: number;
           p_subject?: MaterialSubject | 'all';
-          p_week_start?: string;
+          p_week_number?: number;
+          p_semester?: string;
         };
         Returns: CommunityNoteSummary[];
       };
       list_community_weeks: {
         Args: Record<string, never>;
-        Returns: { week_start: string; note_count: number }[];
+        Returns: { week_number: number; semester: string; note_count: number }[];
       };
       get_community_note: {
         Args: { p_id: string };
@@ -1146,6 +1160,8 @@ export type Database = {
           p_content?: string;
           p_subject?: MaterialSubject;
           p_publish?: boolean;
+          p_week_number?: number;
+          p_semester?: string;
           p_attachments?: Json[];
         };
         Returns: Json;

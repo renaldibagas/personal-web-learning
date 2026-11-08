@@ -82,6 +82,31 @@ grant select on table public.community_note_attachments to authenticated;
 alter table public.community_notes
   add column if not exists has_text boolean default true;
 
+-- ---------------------------------------------------------------------------
+-- Structured study week: Week 1-16 within a Semester.
+-- Replaces the free-form date picker with academic week + semester tags.
+alter table public.community_notes
+  add column if not exists week_number integer
+    check (week_number is null or (week_number >= 1 and week_number <= 16));
+
+alter table public.community_notes
+  add column if not exists semester text
+    check (semester is null or semester in ('Semester 1', 'Semester 2', 'Semester 3'));
+
+-- week_start is no longer required; week_number + semester are the structured tags.
+alter table public.community_notes alter column week_start drop not null;
+
+-- Backfill existing rows from the old date-based week_start.
+update public.community_notes
+  set week_number = least(16, greatest(1,
+      ((week_start - date '2024-01-01') / 7)::int + 1)),
+      semester = case
+        when extract(month from week_start) between 1 and 6 then 'Semester 1'
+        when extract(month from week_start) between 7 and 12 then 'Semester 2'
+        else 'Semester 3'
+      end
+  where week_number is null and week_start is not null;
+
 -- Storage bucket for private note attachments (separate from source materials).
 insert into storage.buckets (id, name, public, file_size_limit)
   values ('note-attachments', 'note-attachments', false, 15 * 1024 * 1024)
@@ -140,12 +165,15 @@ revoke all on function public.community_note_body(uuid) from public, anon, authe
 -- in one transaction. Attachments are registered only after a successful
 -- Storage upload; the RPC validates object existence and ownership before
 -- persisting. Caller-chosen note id makes retries idempotent (no duplicate XP).
+drop function if exists public.save_note(uuid, text, text, text, boolean, jsonb);
 create or replace function public.save_note(
   p_id uuid,
   p_title text,
   p_content text default '',
   p_subject text default 'other',
   p_publish boolean default false,
+  p_week_number integer default null,
+  p_semester text default null,
   p_attachments jsonb default '[]'::jsonb
 ) returns jsonb
 language plpgsql
@@ -267,7 +295,7 @@ begin
 
   -- Optional explicit publication to the community shelf (first publish: +20 XP).
   if p_publish then
-    select public.publish_community_note(v_note_id, p_subject, null, null)::jsonb
+    select public.publish_community_note(v_note_id, p_subject, p_week_number, p_semester, null)::jsonb
       into v_publish_result;
   end if;
 
@@ -279,8 +307,8 @@ begin
 end;
 $$;
 
-revoke all on function public.save_note(uuid, text, text, text, boolean, jsonb) from public, anon, authenticated;
-grant execute on function public.save_note(uuid, text, text, text, boolean, jsonb) to authenticated;
+revoke all on function public.save_note(uuid, text, text, text, boolean, integer, text, jsonb) from public, anon, authenticated;
+grant execute on function public.save_note(uuid, text, text, text, boolean, integer, text, jsonb) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Trigger: copy attachments into the community snapshot on publish, and track
@@ -499,6 +527,282 @@ begin
            v_subject as subject,
            v_chunk_count as chunk_count,
            coalesce(v_rewards, '[]'::jsonb) as awarded;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- publish_community_note: accept week_number (1-16) and semester instead of a
+-- free-form date. week_start is kept for backward compatibility.
+drop function if exists public.publish_community_note(uuid, text, date, text[]);
+create or replace function public.publish_community_note(
+  p_note_id uuid,
+  p_subject text,
+  p_week_number integer default null,
+  p_semester text default null,
+  p_tags text[] default null
+)
+returns table (snapshot jsonb, xp_awarded integer, new_badges text[])
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_user_id uuid;
+  v_note_owner uuid;
+  v_existing record;
+  v_body text;
+  v_note_title text;
+  v_subject text;
+  v_week_number integer;
+  v_semester text;
+  v_tags text[];
+  v_created boolean := false;
+  v_xp integer := 0;
+  v_new_badges text[] := '{}';
+begin
+  v_user_id := auth.uid();
+  if v_user_id is null then
+    raise exception 'sign_in_required' using errcode = '42501';
+  end if;
+  if p_note_id is null then
+    raise exception 'note_not_available' using errcode = '22023';
+  end if;
+  if p_subject is null
+    or p_subject not in ('math', 'programming', 'cybersecurity', 'webdev', 'other') then
+    raise exception 'invalid_subject' using errcode = '22023';
+  end if;
+  if p_week_number is not null
+    and (p_week_number < 1 or p_week_number > 16) then
+    raise exception 'invalid_week_number' using errcode = '22023';
+  end if;
+  if p_semester is not null
+    and p_semester not in ('Semester 1', 'Semester 2', 'Semester 3') then
+    raise exception 'invalid_semester' using errcode = '22023';
+  end if;
+  if p_week_number is null then
+    v_week_number := least(16, greatest(1,
+      ((pg_catalog.date_trunc('week', now() at time zone 'utc')::date - date '2024-01-01') / 7)::int + 1));
+  else
+    v_week_number := p_week_number;
+  end if;
+  if p_semester is null then
+    v_semester := case
+      when extract(month from now() at time zone 'utc') between 1 and 6 then 'Semester 1'
+      when extract(month from now() at time zone 'utc') between 7 and 12 then 'Semester 2'
+      else 'Semester 3'
+    end;
+  else
+    v_semester := p_semester;
+  end if;
+  v_tags := public.normalise_community_tags(p_tags);
+
+  perform pg_catalog.pg_advisory_xact_lock(hashtext('lazy_study.community.notes'));
+
+  select n.user_id
+    into v_note_owner
+    from public.notes n
+    where n.id = p_note_id;
+  if v_note_owner is null then
+    raise exception 'note_not_available' using errcode = '22023';
+  end if;
+  if v_note_owner <> v_user_id then
+    raise exception 'note_not_available' using errcode = '42501';
+  end if;
+
+  v_body := public.community_note_body(p_note_id);
+  if v_body is null or pg_catalog.btrim(v_body) = '' then
+    raise exception 'empty_note' using errcode = '22023';
+  end if;
+
+  select pg_catalog.btrim(title) into v_note_title from public.notes where id = p_note_id;
+  if v_note_title is null or v_note_title = '' then
+    raise exception 'invalid_title' using errcode = '22023';
+  end if;
+
+  select status
+    into v_existing
+    from public.community_notes
+    where note_id = p_note_id
+    for update;
+  if v_existing is null then
+    v_subject := p_subject;
+    insert into public.community_notes
+      (note_id, author_id, title, body, subject, week_number, semester, tags, status, published_at)
+    values
+      (p_note_id, v_note_owner, v_note_title, pg_catalog.btrim(v_body), p_subject, v_week_number, v_semester, v_tags, 'published', now());
+    v_created := true;
+    v_xp := 20;
+  elsif v_existing.status = 'removed' then
+    raise exception 'note_removed_by_admin' using errcode = '42501';
+  else
+    update public.community_notes
+      set title = v_note_title,
+          body = pg_catalog.btrim(v_body),
+          subject = p_subject,
+          week_number = v_week_number,
+          semester = v_semester,
+          tags = v_tags,
+          status = 'published',
+          published_at = now()
+      where note_id = p_note_id;
+  end if;
+
+  if v_xp > 0 then
+    update public.profiles set xp = xp + v_xp where id = v_note_owner;
+    v_new_badges := public.award_profile_badges(v_note_owner);
+  end if;
+
+  return query
+    select to_jsonb(r.*) as snapshot, v_xp as xp_awarded, v_new_badges as new_badges
+    from public.community_notes r
+    where r.note_id = p_note_id
+    limit 1;
+end;
+$$;
+
+-- Thin wrapper so the composer screen can publish in one round-trip.
+drop function if exists public.create_community_note(text, text, text, date, text[]);
+create or replace function public.create_community_note(
+  p_title text,
+  p_content text,
+  p_subject text,
+  p_week_number integer default null,
+  p_semester text default null,
+  p_tags text[] default null
+)
+returns table (snapshot jsonb, xp_awarded integer, new_badges text[])
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_user_id uuid;
+  v_note_id uuid;
+begin
+  v_user_id := auth.uid();
+  if v_user_id is null then
+    raise exception 'sign_in_required' using errcode = '42501';
+  end if;
+  if p_title is null or pg_catalog.length(pg_catalog.btrim(p_title)) not between 1 and 120 then
+    raise exception 'invalid_title' using errcode = '22023';
+  end if;
+  if p_content is null
+    or pg_catalog.length(pg_catalog.btrim(p_content)) not between 1 and 20000 then
+    raise exception 'empty_note' using errcode = '22023';
+  end if;
+
+  insert into public.notes (user_id, title, content)
+  values (v_user_id, pg_catalog.btrim(p_title), pg_catalog.btrim(p_content))
+  returning id into v_note_id;
+
+  return query
+    select * from public.publish_community_note(v_note_id, p_subject, p_week_number, p_semester, p_tags);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- weekly shelf listing: filter by week_number and/or semester.
+drop function if exists public.list_community_notes(integer, integer, text, date);
+create or replace function public.list_community_notes(
+  p_offset integer default 0,
+  p_limit integer default 20,
+  p_subject text default 'all',
+  p_week_number integer default null,
+  p_semester text default null
+)
+returns table
+(id uuid, title text, subject text, week_number integer, semester text,
+ tags text[], published_at timestamptz, used_in_generation integer,
+ author_id uuid, author_name text, author_avatar text, excerpt text, total_count bigint)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if p_offset is null or p_offset < 0
+    or p_limit is null or p_limit not between 1 and 100
+    or (p_subject is not null and p_subject <> 'all'
+        and p_subject not in ('math', 'programming', 'cybersecurity', 'webdev', 'other')) then
+    raise exception 'invalid_page' using errcode = '22023';
+  end if;
+  if p_week_number is not null and (p_week_number < 1 or p_week_number > 16) then
+    raise exception 'invalid_week_number' using errcode = '22023';
+  end if;
+  if p_semester is not null
+    and p_semester not in ('Semester 1', 'Semester 2', 'Semester 3') then
+    raise exception 'invalid_semester' using errcode = '22023';
+  end if;
+  return query
+    select c.id,
+           c.title,
+           c.subject,
+           c.week_number,
+           c.semester,
+           c.tags,
+           c.published_at,
+           c.used_in_generation,
+           c.author_id,
+           nullif(pg_catalog.btrim(p.display_name), '') as author_name,
+           p.avatar_url as author_avatar,
+           pg_catalog.left(pg_catalog.btrim(c.body), 240) as excerpt,
+           pg_catalog.count(*) over () as total_count
+      from public.community_notes c
+      left join public.profiles p on p.id = c.author_id
+     where c.status = 'published'
+       and (p_subject is null or p_subject = 'all' or c.subject = p_subject)
+       and (p_week_number is null or c.week_number = p_week_number)
+       and (p_semester is null or c.semester = p_semester)
+     order by c.published_at desc, c.id
+     limit p_limit offset p_offset;
+end;
+$$;
+
+drop function if exists public.list_community_weeks();
+create or replace function public.list_community_weeks()
+returns table (week_number integer, semester text, note_count bigint)
+language sql stable security definer set search_path = ''
+as $$
+  select c.week_number, c.semester, pg_catalog.count(*)::bigint
+    from public.community_notes c
+   where c.status = 'published'
+     and c.week_number is not null
+     and c.semester is not null
+   group by c.week_number, c.semester
+   order by c.semester, c.week_number
+   limit 56;
+$$;
+
+-- get_community_note: return week_number and semester alongside existing fields.
+drop function if exists public.get_community_note(uuid);
+create or replace function public.get_community_note(p_id uuid)
+returns table
+(id uuid, title text, subject text, week_number integer, semester text,
+ tags text[], published_at timestamptz, used_in_generation integer,
+ author_id uuid, author_name text, author_avatar text, body text)
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_user_id uuid := auth.uid();
+begin
+  if p_id is null or not exists (select 1 from public.community_notes c where c.id = p_id) then
+    raise exception 'note_not_available' using errcode = '22023';
+  end if;
+  return query
+    select c.id,
+           c.title,
+           c.subject,
+           c.week_number,
+           c.semester,
+           c.tags,
+           c.published_at,
+           c.used_in_generation,
+           c.author_id,
+           nullif(pg_catalog.btrim(p.display_name), '') as author_name,
+           p.avatar_url,
+           c.body
+      from public.community_notes c
+      left join public.profiles p on p.id = c.author_id
+     where c.id = p_id
+       and (c.status = 'published'
+            or (v_user_id is not null and c.author_id = v_user_id and c.status = 'withdrawn'))
+     limit 1;
+  if not found then
+    raise exception 'note_not_available' using errcode = '22023';
+  end if;
 end;
 $$;
 
