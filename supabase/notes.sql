@@ -11,8 +11,11 @@ alter table public.notes
   add column if not exists subject text default 'other'
     check (subject in ('math', 'programming', 'cybersecurity', 'webdev', 'other'));
 
-alter table public.notes
-  add constraint notes_id_user_id_unique unique (id, user_id);
+do $$ begin
+  if not exists (select 1 from pg_catalog.pg_constraint where conname = 'notes_id_user_id_unique') then
+    alter table public.notes add constraint notes_id_user_id_unique unique (id, user_id);
+  end if;
+end $$;
 
 -- Private attachment metadata. The storage object itself lives in the
 -- `note-attachments` bucket at <auth.uid()>/<note_id>/<attachment_id>.<ext>.
